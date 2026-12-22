@@ -1,0 +1,185 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0 auto;
+  padding: 3vw;
+  max-width: 1170px;
+  background: #090f0e;
+  color: #c0d1b8;
+  font: 15px/1.55 monospace;
+}
+header,
+footer,
+.line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  letter-spacing: 1px;
+}
+b {
+  font: 900 25px Arial;
+  color: #ffc06c;
+}
+main {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5%;
+  margin: 26px 0;
+  align-items: center;
+  border-block: 1px solid #34433b;
+  padding: 26px 0;
+}
+section,
+dialog {
+  background: #101c19;
+  border: 1px solid #425047;
+  padding: 16px;
+  color: inherit;
+  min-width: 0;
+}
+strong,
+.danger {
+  color: #ff8169;
+}
+article {
+  min-width: 0;
+}
+h1 {
+  font: 900 clamp(36px, 5vw, 75px)/0.98 Arial;
+  letter-spacing: -0.055em;
+  margin: 22px 0;
+  text-transform: uppercase;
+  color: #f2e7ce;
+}
+small,
+#notes {
+  color: #ffc06c;
+}
+button,
+input,
+select {
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  background: #101a17;
+  border: 1px solid #546459;
+  padding: 11px;
+  max-width: 100%;
+}
+button {
+  cursor: pointer;
+  text-transform: uppercase;
+  font-weight: bold;
+}
+button:hover,
+button:focus-visible,
+.primary {
+  background: #ffc06c;
+  color: #101513;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+#actions,
+#crew {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+#photo {
+  display: grid;
+  width: 100%;
+  padding: 0;
+  margin: 14px 0;
+  transform-style: preserve-3d;
+  transition: transform 0.48s;
+  background: #060908;
+}
+canvas,
+#back {
+  grid-area: 1/1;
+  width: 100%;
+  backface-visibility: hidden;
+}
+#back,
+.flip {
+  transform: rotateY(180deg);
+}
+#back {
+  align-self: center;
+  padding: 20px;
+  color: #ffc06c;
+  white-space: pre-line;
+}
+dialog {
+  width: min(92vw, 680px);
+}
+dialog::backdrop {
+  background: #000c;
+}
+label {
+  display: block;
+  margin: 16px 0;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.close {
+  float: right;
+}
+#drop {
+  border: 1px dashed;
+  padding: 15px;
+}
+iframe {
+  max-width: 100%;
+}
+dialog[open],
+.reveal {
+  animation: iris 0.45s;
+}
+@keyframes iris {
+  0%,
+  100% {
+    clip-path: circle(75%);
+  }
+  32% {
+    clip-path: circle(0);
+  }
+}
+@media (max-width: 730px) {
+  main {
+    display: block;
+    margin: 14px 0;
+    padding: 14px 0;
+  }
+  section {
+    max-width: 365px;
+    margin: 0 auto 20px;
+    padding: 9px;
+  }
+  header,
+  footer,
+  .line {
+    font-size: 10px;
+    letter-spacing: 0;
+  }
+  b {
+    font-size: 19px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+#crew button {
+  transform-style: preserve-3d;
+  transition: transform 0.45s;
+}

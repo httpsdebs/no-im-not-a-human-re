@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500">
+<defs><pattern id="sea" width="60" height="14" patternUnits="userSpaceOnUse"><path d="M0 7Q15 0 30 7T60 7" fill="none" stroke="#95b69e" stroke-width="3"/></pattern></defs>
+<rect width="1200" height="500" fill="#0a1412"/><circle cx="942" cy="245" r="193" fill="#ffa959"/><path d="M750 414L900 230H982L1120 414M920 250V185H965V250M940 190V94" stroke="#0a1412" stroke-width="12" fill="#0a1412"/><path d="M890 230L942 176L994 230Z" fill="#0a1412"/><path d="M930 209H954V226H930Z" fill="#ff6449"/>
+<rect y="350" width="1200" height="150" fill="url(#sea)"/><text x="55" y="250" fill="#f2e7ce" font-family="sans-serif" font-weight="900" font-size="147">POSTO 9</text><text x="65" y="100" font-family="monospace" font-size="27" fill="#ffa959">BAÍA DO SAL   /   ÚLTIMA BALSA</text></svg>
