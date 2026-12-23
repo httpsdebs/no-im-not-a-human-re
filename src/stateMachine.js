@@ -7,14 +7,18 @@ const clues = [
   'A sombra se divide',
   'A emulsão revela manchas frias',
 ]
+export const dailyClues = [
+  ...clues,
+  'Eco e Voz juntos: a segunda nota começa antes da pergunta',
+]
 const notes = [
-  'O Sol fundiu as antenas da serra. Feche as venezianas. Para chamar o resgate, duas pessoas precisam enviar um acorde por dia em cinco dias distintos. Os Visitantes saem do solo à noite e repetem nossas chamadas.',
-  'Encontramos um microfone enterrado a seis metros. Estava respirando.',
-  'Os postos do vale transmitem em pares. Um deles está vazio há anos.',
-  'Uma menina no canal quatro canta com a voz do irmão desaparecido.',
-  'A terra sob a torre está oca. Desligue os alto-falantes externos.',
-  'Recebemos uma foto da equipe de busca. Há mais sombras que pessoas.',
-  'Última janela de resgate. Cruze as leituras. O eco invertido continua sendo o primeiro aviso.',
+  'Aqui é Miro, o Vigilante da rede. A radiação já derreteu as antenas. Não saia durante o dia. À noite, os Visitantes emergem do solo e imitam nossas vozes. Para orientar o resgate, transmitam em dupla em cinco dias distintos.',
+  'O microfone enterrado na serra captou uma conversa de seis minutos. Entre as frases, ninguém puxou ar. Confira o fôlego. A fumaça também confunde a leitura.',
+  'A enfermeira da mina gravou dois ritmos cardíacos num só mineiro. Um acelerou quando ela se aproximou. O outro continuou marcando os segundos.',
+  'Uma cantora pediu abrigo na repetidora. O técnico isolou a voz dela e encontrou um dueto. Antes de decidir, descarte a rouquidão pelo esforço.',
+  'A luz de emergência projetou duas silhuetas atrás de um operador. Apague as lâmpadas extras antes de observar a sombra.',
+  'Na fotografia do plantão há manchas frias sobre os rostos. Um rolo de filme estragou no calor. Compare a foto com outro exame.',
+  'Última chamada de Miro. Sobrepus duas fitas da torre. Na primeira, eu ainda ia falar. Na segunda, a outra voz já me respondia em duas notas. Cruze os exames antes de abrir a porta.',
 ]
 const endings = [
   [
@@ -34,8 +38,8 @@ const endings = [
     'Sem a sequência completa, a equipe sela a casa por fora. A comida chega por um tubo. Os dias passam a ser medidos por entregas.',
   ],
   [
-    'Julgamento da rede',
-    'Duas vozes humanas sumiram da frequência por sua decisão. Os outros postos revogam seu indicativo. A última mensagem pede que você entregue o transmissor.',
+    'Julgamento do Vigilante',
+    'Miro, o Vigilante da rede, reproduz as últimas palavras das duas pessoas inocentes que você eliminou. Depois lê a sentença. Seu indicativo foi cassado. Você desliga o transmissor, mas a fita continua girando.',
   ],
 ]
 const rooms = ['Sala', 'Cozinha', 'Corredor', 'Porão']

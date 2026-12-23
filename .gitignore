@@ -2,3 +2,5 @@
 *.ogg
 *.wav
 trilha/
+trilha
+trilha_manifest.json

@@ -65,3 +65,60 @@ assert.throws(() =>
 assert.equal(game.exportForensicJSON(), checkpoint)
 assert.equal(home(state()).length, 1)
 console.log('Exames, energia, salvamento e importação verificados.')
+
+function admit(ids) {
+  game.advanceToNight()
+  while (visitor(state())) {
+    game.chooseDoorDialogue(0)
+    game.decideDoor(ids.includes(visitor(state()).id) ? 'open' : 'refuse')
+  }
+}
+const victims = () => state().people.filter((p) => p.status === 'morto')
+for (const protectedNight of [true, false]) {
+  game.newGame(3)
+  game.act('start')
+  admit([1, 2])
+  assert.equal(home(state()).filter((p) => p.v).length, 1)
+  assert.equal(victims().length, 0)
+  game.resolveDawn()
+  game.act('start')
+  if (protectedNight) {
+    game.act('feed')
+    assert.equal(state().food, 1)
+    assert.throws(() => game.act('feed'))
+    assert.equal(game.loadSave(), true)
+    assert.equal(state().shield, true)
+  }
+  admit([4])
+  assert.equal(home(state()).filter((p) => p.v).length, 2)
+  assert.equal(state().shield, false)
+  assert.equal(victims().length, protectedNight ? 0 : 1)
+  if (protectedNight) {
+    game.resolveDawn()
+    game.act('start')
+    admit([])
+    assert.equal(victims().length, 1)
+  }
+  assert.equal(victims()[0].v, false)
+  assert.equal(state().result, 2)
+}
+game.newGame(7)
+game.act('start')
+game.saveWithKombucha()
+game.saveWithKombucha()
+assert.throws(() => game.saveWithKombucha())
+assert.equal(state().stock, 0)
+game.advanceToNight()
+game.chooseDoorDialogue(1)
+const night = game.exportForensicJSON()
+assert.equal(game.loadSave(true), true)
+assert.equal(state().phase, 'Dia')
+assert.equal(state().stock, 0)
+assert.equal(game.loadSave(), true)
+assert.equal(game.exportForensicJSON(), night)
+memory.set('vigilia.auto', '{')
+assert.equal(game.loadSave(), false)
+assert.equal(game.exportForensicJSON(), night)
+console.log(
+  'Ataques, proteção de uma noite e integridade dos registros verificados.'
+)

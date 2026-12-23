@@ -2,6 +2,7 @@ import {
   GameEngine,
   tests,
   clues,
+  dailyClues,
   notes,
   endings,
   rooms,
@@ -45,6 +46,10 @@ const scenes = {
 endings.forEach(([title], i) => (scenes['end' + i] = title))
 for (const [key, title] of Object.entries(scenes))
   $('scene').add(new Option(title, key))
+let room = rooms[0],
+  peek = false,
+  victim = null,
+  question = null
 let menu = true,
   timer
 $('sound').onclose = () => {
@@ -53,7 +58,7 @@ $('sound').onclose = () => {
     menu
       ? 'menu'
       : s.phase === 'Final'
-      ? $('report').hidden
+      ? !$('credits').open
         ? 'end' + s.end
         : 'credits'
       : s.phase === 'Noite'
@@ -70,28 +75,73 @@ function animate(el, name) {
   void el.offsetWidth
   el.classList.add(name)
 }
-function house(s) {
+function occupants(s) {
   const group = home(s)
-  return rooms.map((room) => [
-    room,
-    group
-      .filter((p) => p.room === room)
-      .map((p) => (s.phase === 'Dia' ? btn('pick', p.name, p.id) : p.name))
-      .join(' ') || '—',
-  ])
+  return (
+    '<p>' +
+    (group.map((p) => p.name + ' (' + p.room + ')').join(' · ') ||
+      'A casa está vazia.') +
+    '</p>'
+  )
 }
+
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+let typing
+function typeDialogue() {
+  clearInterval(typing)
+  const quote = $('panel').querySelector('blockquote:last-of-type')
+  if (!quote || reduced.matches) return
+  const text = quote.textContent
+  quote.setAttribute('aria-label', text)
+  const spoken = document.createElement('span'),
+    rest = document.createElement('span')
+  rest.style.visibility = 'hidden'
+  rest.textContent = text
+  quote.replaceChildren(spoken, rest)
+  let index = 0
+  const complete = () => {
+    clearInterval(typing)
+    quote.textContent = text
+    quote.onclick = null
+  }
+  quote.onclick = complete
+  typing = setInterval(() => {
+    if (index % 8 === 0 && !document.hidden) audio.playSfx('beep')
+    index += 1
+    spoken.textContent = text.slice(0, index)
+    rest.textContent = text.slice(index)
+    if (index >= text.length) complete()
+  }, 21)
+}
+
 function render(action = '') {
   const s = game.getState(),
-    phase = menu ? 'Menu' : s.phase
+    phase = menu ? 'Menu' : victim ? 'Morte' : s.phase
   $('inspectFooter').hidden = menu
+  $('menuHeader').hidden = phase === 'Final'
+  $('menuHeader').dataset.key = phase === 'Final' ? '' : 'menu'
+  $('audioHeader').dataset.key = menu ? '' : 'audio'
   $('inspectFooter').dataset.key = menu ? '' : 'inspect'
   const p =
-    phase === 'Noite' ? visitor(s) : phase === 'Dia' ? s.people[s.choice] : null
+    victim ||
+    (phase === 'Noite'
+      ? visitor(s)
+      : phase === 'Dia'
+      ? s.people[s.choice]
+      : null)
   const i = phase === 'Dia' && p ? s.test : null
   const mode = menu
     ? 'menu'
     : phase === 'Noite'
-    ? 'peephole'
+    ? peek
+      ? 'peephole'
+      : 'door'
+    : phase === 'Manhã'
+    ? 'tv'
+    : phase === 'Final'
+    ? 'ending'
+    : victim
+    ? 'death'
     : i === 5
     ? 'aura'
     : i != null
@@ -105,37 +155,54 @@ function render(action = '') {
       : phase === 'Final'
       ? 'end' + s.end
       : 'day'
+  if (phase === 'Dia' && p) room = p.room
   $('meter').textContent = menu
     ? ''
     : `Dia ${s.day}/7 · ${phase} · Energia ${s.energy} · Acordes ${s.signal}/5`
-  $('caption').textContent = menu ? 'Serra do Vidro' : p?.name || phase
+  document.body.dataset.mode = mode
   if (menu) {
     html =
-      '<h1>Vigília <br><em>Solar</em></h1><p>Sete noites até o resgate. Cinco acordes para guiar a equipe. E alguém do outro lado da porta que já sabe a sua voz.</p>' +
-      primary('new', 'Novo jogo') +
-      btn('continue', s ? 'Continuar · Dia ' + s.day : 'Continuar', '', !s) +
-      btn('inspect', 'Inspetor de estados')
+      '<h1>Vigília <br><em>Solar</em></h1>' +
+      primary('new', 'Iniciar vigília') +
+      btn('continue', 'Continuar', '', !s) +
+      btn('audio', 'Pasta de trilha')
+  } else if (victim) {
+    html =
+      '<h2>' +
+      victim.name +
+      '</h2><blockquote>' +
+      s.log[0] +
+      '</blockquote>' +
+      primary('dismiss', 'Baixar a arma')
   } else if (phase === 'Manhã') {
     html =
-      '<h2>Rádio de emergência</h2><blockquote>“' +
+      '<h2>TV de emergência</h2><blockquote>“' +
       notes[s.day - 1] +
       '”</blockquote><b>' +
-      clues[(s.day - 1) % 6] +
+      dailyClues[s.day - 1] +
       '.</b><p>O calor também altera exames humanos. Compare pistas antes de agir.</p>' +
-      table(house(s)) +
+      occupants(s) +
       primary('start', 'Entrar na casa')
   } else if (phase === 'Dia' && p) {
+    const d = dialogue(p)
     html =
       '<h2>' +
       p.name +
       ' · ' +
       p.room +
-      '</h2><p>Cada exame novo custa 1 de energia. Releituras são gratuitas.</p><div class="grid">' +
+      '</h2><div class="row">' +
+      d.questions.map((t, j) => btn('talk', t, j, question === j)).join('') +
+      '</div>' +
+      '<blockquote>“' +
+      (question == null ? d.intro : d.replies[question]) +
+      '”</blockquote>' +
+      '<p>Exame · 1 energia. Releitura gratuita.</p><div class="grid">' +
       tests
         .map((name, j) =>
           btn(
             'test',
-            name + (p.seen.includes(j) ? (p.signals[j] ? ' !' : ' ✓') : ''),
+            (j === 5 ? 'Câmera de aura' : name) +
+              (p.seen.includes(j) ? (p.signals[j] ? ' !' : ' ✓') : ''),
             j,
             !s.energy && !p.seen.includes(j),
             j === i ? 'primary' : ''
@@ -157,9 +224,31 @@ function render(action = '') {
       '</div>' +
       btn('door', 'Encerrar o dia / Ir para a porta')
   } else if (phase === 'Dia') {
+    const group = home(s)
+    const residents = group.filter((a) => a.room === room)
     html =
-      '<h2>A casa</h2><p>Selecione um morador para examinar. Para chamar o resgate, reúna dois moradores e envie cinco acordes, um por dia.</p>' +
-      table(house(s)) +
+      '<h2>' +
+      room +
+      '</h2><div class="grid">' +
+      rooms
+        .map((r, j) =>
+          btn(
+            'room',
+            r + ' · ' + group.filter((a) => a.room === r).length,
+            j,
+            r === room
+          )
+        )
+        .join('') +
+      '</div>' +
+      '<p>Reúna dois moradores para enviar cinco acordes de resgate, um por dia.</p>' +
+      (residents.length
+        ? '<div class="row">' +
+          residents
+            .map((a) => btn('pick', 'Falar com ' + a.name, a.id))
+            .join('') +
+          '</div>'
+        : '<p>Ninguém aqui.</p>') +
       btn(
         'tune',
         s.signal >= 5
@@ -180,6 +269,8 @@ function render(action = '') {
         : '') +
       btn('save', 'Salvar · Kombucha ' + s.stock, '', !s.stock) +
       primary('door', 'Encerrar o dia / Ir para a porta')
+  } else if (phase === 'Noite' && !peek) {
+    html = '<h2>TOC. TOC. TOC.</h2>' + primary('peek', 'Olhar pelo olho mágico')
   } else if (phase === 'Noite') {
     const d = dialogue(p)
     html =
@@ -195,14 +286,14 @@ function render(action = '') {
           d.replies[s.talk] +
           '”</blockquote><div class="row">' +
           primary('yes', 'Abrir a porta') +
-          btn('no', 'Recusar entrada') +
+          btn('no', 'Mandar embora') +
           '</div>')
   } else if (phase === 'Madrugada') {
     html =
       '<h2>Madrugada</h2><p>' +
       s.news +
       '</p>' +
-      table(house(s)) +
+      occupants(s) +
       primary(
         'next',
         s.result === null ? 'Ouvir próximo boletim' : 'Conhecer desfecho'
@@ -214,44 +305,81 @@ function render(action = '') {
       '</h2><blockquote>' +
       endings[s.end][1] +
       '</blockquote>' +
-      btn('report', 'Relatório forense') +
-      '<div id="report" hidden>' +
+      btn('report', 'Relatório e créditos') +
+      primary('menu', 'Tela inicial')
+    $('report').innerHTML =
       table(
         s.people
           .filter((a) => a.status !== 'ausente')
           .map((a) => [a.name, a.v ? 'Visitante' : 'Humano', a.status])
-      ) +
-      '<p>Deborah Silvério · httpsdebs</p></div>' +
-      primary('menu', 'Tela inicial')
+      ) + s.log.map((line) => '<p>' + line + '</p>').join('')
   }
-  if (!menu && s.log.length)
+  if (!menu && !victim && phase === 'Dia' && !p && s.log.length)
     html +=
       '<details><summary>' +
       s.log[0] +
       '</summary>' +
       s.log.map((line) => '<p>' + line + '</p>').join('') +
       '</details>'
+  document.querySelector('main > [data-key=save]')?.remove()
   $('panel').innerHTML =
     html + (game.storageError ? '<p>Falha ao salvar. Exporte o JSON.</p>' : '')
+  typeDialogue()
+  document.body.classList.toggle('speaking', !!p && mode !== 'door')
+  if (!reduced.matches && (mode === 'door' || action === 'kill')) {
+    $('frame').animate(
+      [0, -6, 4, -4, 2, 0].map((x) => ({
+        transform: 'translate(' + x + 'px,' + Math.abs(x) + 'px)',
+      })),
+      {
+        duration: action === 'kill' ? 310 : 185,
+        iterations: action === 'kill' ? 1 : 2,
+      }
+    )
+  }
   const paranoia = menu ? 0 : Math.min(1, (s.day - 1 + s.errors) / 7)
-  view.renderPortrait(p || null, { mode, zoomTarget: i, paranoia })
+  view.renderPortrait(mode === 'door' ? null : p || null, {
+    mode,
+    zoomTarget: i,
+    paranoia,
+    room: p?.room || room,
+    end: s?.end,
+    day: s?.day || 1,
+  })
+  $('panel').scrollTop = 0
+  const flask = $('panel').querySelector('[data-key=save]')
+  if (flask) {
+    flask.title = 'Beber Kombucha e salvar'
+    document.querySelector('main').append(flask)
+  }
   $('frame').classList.toggle('photo', mode === 'aura')
   clearTimeout(timer)
   audio.setDoorClosed(phase === 'Noite')
   audio.setParanoia(paranoia)
   audio.setScene(scene, s?.day || 1)
   if (action === 'kill') {
+    audio.playSfx('shot')
+    if (!reduced.matches) view.triggerAuraFlash()
     audio.setScene('kill', s.day)
     timer = setTimeout(() => audio.setScene(scene, s.day), 2400)
   }
-  if (phase === 'Manhã') audio.playSfx('static')
-  if (phase === 'Noite' && action !== 'ask') {
-    animate($('frame'), 'reveal')
+  if (phase === 'Manhã') {
+    audio.playSfx('static')
+    audio.playSfx('beep')
+  }
+  if (action === 'tune') audio.playSfx('beep')
+  if (action === 'peek') animate($('frame'), 'reveal')
+  if (mode === 'door') {
     animate($('panel'), 'stamp')
     audio.playSfx('knock')
   }
   if (action === 'test') {
     animate($('frame'), i === 5 ? 'flip' : 'reveal')
+    if (i !== 5 && !reduced.matches)
+      $('screen').animate(
+        [{ transform: 'scale(.77)' }, { transform: 'scale(1)' }],
+        { duration: 470, easing: 'ease-out' }
+      )
     if (i === 5) {
       view.triggerAuraFlash()
       audio.playSfx('flash')
@@ -323,17 +451,22 @@ document.addEventListener('click', (e) => {
     }
     if (k === 'report') {
       clearTimeout(timer)
-      $('report').hidden = !$('report').hidden
-      audio.setScene(
-        $('report').hidden ? 'end' + game.getState().end : 'credits',
-        game.getState().day
-      )
-      if (!$('report').hidden) animate($('report'), 'flip')
+      $('credits').showModal()
+      audio.setScene('credits', game.getState().day)
+      animate($('report'), 'flip')
       return
     }
     audio.playSfx('click')
-    if (k === 'menu') menu = true
-    else if (['new', 'continue', 'seed', 'manual'].includes(k)) {
+    if (k !== 'ask') peek = k === 'peek'
+    if (k !== 'test') question = null
+    if (k === 'room') room = rooms[n]
+    else if (k === 'talk') question = n
+    else if (k === 'peek') peek = true
+    else if (k === 'dismiss') victim = null
+    else if (k === 'menu') {
+      menu = true
+      victim = null
+    } else if (['new', 'continue', 'seed', 'manual'].includes(k)) {
       if (k === 'seed' && !$('seed').reportValidity()) return
       if (k === 'manual' && !game.loadSave(true))
         return error('Nenhum registro manual disponível.')
@@ -341,7 +474,12 @@ document.addEventListener('click', (e) => {
         game.newGame(k === 'seed' ? Number($('seed').value) : undefined)
       $('inspector').close()
       menu = false
-    } else game.act(k, n)
+      victim = null
+      room = rooms[0]
+    } else {
+      if (k === 'kill') victim = game.getState().people[game.getState().choice]
+      game.act(k, n)
+    }
     render(k)
     if (k !== 'ask') window.scrollTo(0, 0)
   } catch (err) {
@@ -350,7 +488,9 @@ document.addEventListener('click', (e) => {
 })
 $('volume').oninput = (e) => audio.setVolume(e.target.value / 100)
 $('files').onchange = $('folder').onchange = (e) => {
-  const map = audio.loadLocalFolder(e.target.files)
+  showTracks(audio.loadLocalFolder(e.target.files))
+}
+function showTracks(map) {
   $('tracks').replaceChildren()
   for (const [key, list] of Object.entries(map)) {
     const row = document.createElement('div')
@@ -364,6 +504,10 @@ $('import').onchange = async (e) => {
   try {
     game.importForensicJSON(await file.text())
     menu = false
+    victim = null
+    peek = false
+    room = rooms[0]
+    question = null
     $('inspector').close()
     render()
   } catch {
@@ -371,6 +515,15 @@ $('import').onchange = async (e) => {
   }
   e.target.value = ''
 }
+$('credits').onclose = () =>
+  audio.setScene('end' + game.getState().end, game.getState().day)
+audio.ready?.then(() => showTracks(audio.mapping()))
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'F2' || e.repeat) return
+  e.preventDefault()
+  if ($('inspector').open) $('inspector').close()
+  else if (!document.querySelector('dialog[open]')) inspect()
+})
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     view.pause()

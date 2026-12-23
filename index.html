@@ -5,28 +5,35 @@
   <meta name="theme-color" content="#151612" />
   <title>Vigília Solar</title>
   <link rel="stylesheet" href="styles.css" />
-  <body>
+  <body data-mode="menu">
     <header>
-      <button data-key="menu">Vigília Solar</button><span id="meter"></span
-      ><button data-key="audio">Áudio / Trilha</button>
+      <button id="menuHeader" data-key="menu">Menu</button
+      ><span id="meter"></span
+      ><button id="audioHeader" data-key="audio">Áudio / Trilha</button>
     </header>
     <main>
       <figure>
         <div id="frame">
           <canvas id="screen" width="640" height="640"></canvas>
         </div>
-        <figcaption>
-          <span id="caption"></span><span id="dial">87.5 MHz</span>
-        </figcaption>
       </figure>
       <section aria-live="polite" id="panel"></section>
     </main>
     <footer>
-      <span>Deborah Silvério</span
-      ><button id="inspectFooter" data-key="inspect">
-        Inspetor de estados
+      <button
+        id="inspectFooter"
+        data-key="inspect"
+        title="Inspetor de estados (F2)"
+      >
+        DEV / RE
       </button>
     </footer>
+    <dialog id="credits"
+      ><button data-key="close">Voltar</button>
+      <h2>Relatório forense</h2>
+      <div id="report"></div>
+      <p>Criação e desenvolvimento<br />Deborah Silvério · httpsdebs</p></dialog
+    >
     <dialog id="inspector"
       ><button data-key="close">Fechar</button>
       <h2>Inspetor de estados</h2>

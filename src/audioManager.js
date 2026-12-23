@@ -23,6 +23,30 @@ export class AudioEngine {
     this.scene = 'menu'
     this.day = 1
     this.paranoia = 0
+    this.ready = this.loadManifest()
+  }
+  async loadManifest() {
+    try {
+      const response = await fetch('./trilha_manifest.json', {
+        cache: 'no-cache',
+      })
+      if (!response.ok) return false
+      const titles = await response.json()
+      if (!Array.isArray(titles) || this.manual) return false
+      for (const item of titles) {
+        if (typeof item !== 'string') continue
+        const name = item.replace(/^(?:\.\/)?trilha\//, '')
+        if (/[\/\\\x00-\x1f]/.test(name) || !/\.mp3$/i.test(name)) continue
+        const id = Number(name.match(/^(\d{2})(?!\d)/)?.[1])
+        if (id >= 2 && id <= 34) {
+          this.files[id] = { name, src: './trilha/' + encodeURIComponent(name) }
+        }
+      }
+      this.sync()
+      return Object.keys(this.files).length > 0
+    } catch {
+      return false
+    }
   }
   async unlock() {
     if (!window.AudioContext) return
@@ -84,7 +108,21 @@ export class AudioEngine {
   playSfx(name) {
     const c = this.ctx
     if (!c) return
+    if (name === 'shot') {
+      const bass = c.createOscillator(),
+        gain = c.createGain(),
+        t = c.currentTime
+      bass.frequency.setValueAtTime(165, t)
+      bass.frequency.exponentialRampToValueAtTime(29, t + 0.28)
+      gain.gain.setValueAtTime(0.66, t)
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.48)
+      bass.connect(gain).connect(this.master)
+      bass.start(t)
+      bass.stop(t + 0.49)
+    }
     const [freq, duration, vol, times] = {
+      beep: [1020, 0.032, 0.036, [0]],
+      shot: [0, 0.38, 0.72, [0, 0.105]],
       knock: [158, 0.19, 0.85, [0, 0.21, 0.6]],
       static: [0, 0.72, 0.16, [0]],
       flash: [0, 0.21, 0.34, [0]],
@@ -118,6 +156,8 @@ export class AudioEngine {
     }
   }
   loadLocalFolder(list) {
+    if (!list?.length) return this.mapping()
+    this.manual = true
     this.files = {}
     for (const f of list) {
       const id = Number(f.name.match(/^(\d{2})(?!\d)/)?.[1])
@@ -125,11 +165,14 @@ export class AudioEngine {
         id >= 2 &&
         id <= 34 &&
         (/\.(mp3|ogg|wav|flac|aac|m4a|opus)$/i.test(f.name) ||
-          f.type.startsWith('audio/'))
+          f.type?.startsWith('audio/'))
       )
         this.files[id] = f
     }
     this.sync()
+    return this.mapping()
+  }
+  mapping() {
     return Object.fromEntries(
       Object.entries(groups).map(([k, ids]) => [
         k,
@@ -189,17 +232,25 @@ export class AudioEngine {
     this.song?.pause()
     this.node?.disconnect()
     if (this.url) URL.revokeObjectURL(this.url)
+    this.url = null
     this.song = null
     this.file = file
     if (file) {
-      this.url = URL.createObjectURL(file)
-      this.song = new Audio(this.url)
+      if (!file.src) this.url = URL.createObjectURL(file)
+      const song = (this.song = new Audio(file.src || this.url))
+      song.onerror = () => {
+        if (this.song !== song) return
+        for (const [id, source] of Object.entries(this.files)) {
+          if (source === file) delete this.files[id]
+        }
+        this.sync()
+      }
       this.song.loop = true
       this.song.preservesPitch = false
       this.node = this.ctx.createMediaElementSource(this.song)
       this.node.connect(this.filter)
       this.setParanoia(this.paranoia)
-      this.song.play().catch(() => {})
+      if (!document.hidden) this.song.play().catch(() => {})
     }
   }
   setVolume(v) {

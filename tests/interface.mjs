@@ -7,21 +7,32 @@ const data = new Map(),
 let frames = 0
 const noop = () => {}
 const ctx = new Proxy(
-  { createLinearGradient: () => ({ addColorStop: noop }) },
+  {
+    createRadialGradient: () => ({ addColorStop: noop }),
+    createLinearGradient: () => ({ addColorStop: noop }),
+  },
   { get: (o, k) => o[k] ?? noop }
 )
 const element = (id) =>
   (nodes[id] ??= {
     dataset: {},
-    clientWidth: 520,
-    clientHeight: 520,
+    clientWidth: Number(process.argv[2]) || 1280,
+    clientHeight: Number(process.argv[3]) || 800,
     add: noop,
+    replaceChildren: noop,
+    append: noop,
+    addEventListener: noop,
+    querySelectorAll: () => [],
     classList: { add: noop, remove: noop, toggle: noop },
     getContext: (k) => (k === '2d' ? ctx : null),
-    querySelector: () => ({}),
+    querySelector: (selector) => (selector.includes('save') ? null : {}),
     reportValidity: () => true,
-    showModal: noop,
-    close: noop,
+    showModal() {
+      this.open = true
+    },
+    close() {
+      this.open = false
+    },
   })
 Object.assign(globalThis, {
   window: { scrollTo: noop },
@@ -38,10 +49,11 @@ Object.assign(globalThis, {
     setItem: (k, v) => data.set(k, v),
   },
   document: {
+    body: element('body'),
     getElementById: element,
     createElement: element,
     addEventListener: (k, f) => (events[k] = f),
-    querySelector: () => null,
+    querySelector: (selector) => (selector === 'main' ? element('main') : null),
   },
   alert: (m) => {
     throw Error(m)
@@ -51,16 +63,24 @@ await import('../src/main.js')
 const click = (key, n = '') => {
   const button = { dataset: { key, n: String(n) } }
   events.click({ target: { closest: () => button } })
+  assert.ok(!nodes.panel.innerHTML.includes('<table'))
 }
 const read = () => {
   const g = new GameEngine()
   assert.ok(g.loadSave())
   return g.getState()
 }
+assert.equal(document.body.dataset.mode, 'menu')
+assert.equal(nodes.panel.innerHTML.match(/<button/g).length, 3)
+assert.ok(!nodes.panel.innerHTML.includes('inspect'))
+events.keydown({ key: 'F2', preventDefault: noop })
+assert.ok(nodes.inspector.open)
+events.keydown({ key: 'F2', preventDefault: noop })
+assert.ok(!nodes.inspector.open)
 click('new')
 click('menu')
 click('continue')
-assert.match(nodes.panel.innerHTML, /emergência/)
+assert.equal(document.body.dataset.mode, 'tv')
 for (let end = 0; end < 5; end++) {
   click('inspect')
   nodes.seed.value = '1'
@@ -70,6 +90,7 @@ for (let end = 0; end < 5; end++) {
     if (d === 1) {
       click('save')
       click('pick', 0)
+      click('talk', 1)
       for (let x = 0; x < 4; x++) click('test', x)
       click(end === 1 ? 'out' : 'keep')
     } else if (end === 0) {
@@ -83,14 +104,21 @@ for (let end = 0; end < 5; end++) {
       }
     } else if (end === 4) {
       for (const id of [0, 1]) {
+        click('room', id)
         click('pick', id)
         click('kill')
+        assert.equal(document.body.dataset.mode, 'death')
+        click('dismiss')
       }
       break
     }
     click('door')
     while (read().phase === 'Noite') {
       const p = visitor(read())
+      assert.equal(document.body.dataset.mode, 'door')
+      assert.ok(!nodes.panel.innerHTML.includes('data-key="yes"'))
+      click('peek')
+      assert.equal(document.body.dataset.mode, 'peephole')
       click('ask', p.id % 2)
       assert.match(nodes.panel.innerHTML, /Abrir a porta/)
       click(
@@ -103,7 +131,9 @@ for (let end = 0; end < 5; end++) {
   }
   assert.equal(read().end, end)
   assert.ok(nodes.panel.innerHTML.includes(endings[end][0]))
+  assert.equal(document.body.dataset.mode, 'ending')
   click('report')
+  nodes.credits.close()
   click('menu')
 }
 document.hidden = true
