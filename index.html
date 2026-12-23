@@ -9,12 +9,17 @@
     <header>
       <button id="menuHeader" data-key="menu">Menu</button
       ><span id="meter"></span
-      ><button id="audioHeader" data-key="audio">Áudio / Trilha</button>
+      ><button id="audioHeader" data-key="audio">Pasta de trilha</button
+      ><button data-key="muteHUD" id="muteHUD">Som: ON</button>
     </header>
     <main>
       <figure>
         <div id="frame">
           <canvas id="screen" width="640" height="640"></canvas>
+          <div id="annotation"></div>
+          <button data-key="flip" id="turnPhoto" aria-pressed="false">
+            Virar fotografia
+          </button>
         </div>
       </figure>
       <section aria-live="polite" id="panel"></section>

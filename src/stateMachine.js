@@ -1,74 +1,75 @@
-const tests = ['Eco', 'Fôlego', 'Pulso', 'Voz', 'Sombra', 'Fotografia']
-const clues = [
-  'A resposta chega antes do chamado',
-  'A respiração para entre frases',
-  'Dois pulsos no mesmo peito',
-  'A voz carrega uma segunda nota',
-  'A sombra se divide',
-  'A emulsão revela manchas frias',
-]
-export const dailyClues = [
-  ...clues,
-  'Eco e Voz juntos: a segunda nota começa antes da pergunta',
-]
-const notes = [
-  'Aqui é Miro, o Vigilante da rede. A radiação já derreteu as antenas. Não saia durante o dia. À noite, os Visitantes emergem do solo e imitam nossas vozes. Para orientar o resgate, transmitam em dupla em cinco dias distintos.',
-  'O microfone enterrado na serra captou uma conversa de seis minutos. Entre as frases, ninguém puxou ar. Confira o fôlego. A fumaça também confunde a leitura.',
-  'A enfermeira da mina gravou dois ritmos cardíacos num só mineiro. Um acelerou quando ela se aproximou. O outro continuou marcando os segundos.',
-  'Uma cantora pediu abrigo na repetidora. O técnico isolou a voz dela e encontrou um dueto. Antes de decidir, descarte a rouquidão pelo esforço.',
-  'A luz de emergência projetou duas silhuetas atrás de um operador. Apague as lâmpadas extras antes de observar a sombra.',
-  'Na fotografia do plantão há manchas frias sobre os rostos. Um rolo de filme estragou no calor. Compare a foto com outro exame.',
-  'Última chamada de Miro. Sobrepus duas fitas da torre. Na primeira, eu ainda ia falar. Na segunda, a outra voz já me respondia em duas notas. Cruze os exames antes de abrir a porta.',
-]
-const endings = [
-  [
-    'Estabilização solar',
-    'A equipe segue os acordes até seu telhado. Pela primeira vez em uma semana, a luz atravessa o vidro sem derretê-lo. Vocês descem a rua juntos.',
-  ],
-  [
-    'Isolamento no porão',
-    'Você corta a antena e fecha a escotilha. O silêncio dura até a manhã. Na parede, anota os nomes de quem ficou lá fora.',
-  ],
-  [
-    'Casa tomada',
-    'O rádio desligado anuncia seu nome. Debaixo das tábuas, um coro ensaia sua última frase.',
-  ],
-  [
-    'Quarentena compulsória',
-    'Sem a sequência completa, a equipe sela a casa por fora. A comida chega por um tubo. Os dias passam a ser medidos por entregas.',
-  ],
-  [
-    'Julgamento do Vigilante',
-    'Miro, o Vigilante da rede, reproduz as últimas palavras das duas pessoas inocentes que você eliminou. Depois lê a sentença. Seu indicativo foi cassado. Você desliga o transmissor, mas a fita continua girando.',
-  ],
-]
+import rules from './rules.js'
+
+const { meta, inspection_tools: tools, rng_civilian_pool: pool } = rules
+const tests = tools.map((t) => t.label)
+const clues = tools.map((t) => t.visitor_clues.join(' '))
+const notes = rules.daily_broadcasts.map((b) => b.anchor_text)
+export const dailyClues = rules.daily_broadcasts.map((b) => b.headline)
+const endings = rules.endings.map((e) => [e.title, e.epilogue])
 const rooms = ['Sala', 'Cozinha', 'Corredor', 'Porão']
-const names = 'Iara Nilo Lídia Davi Zélia Bento Inês Rui Cora Ari Olívia Teo Alba Caio Elisa Ravi Dora Ivo Flora Raul Lúcia Mara'.split(
-  ' '
-)
 const jobs = [
-  'afino os sinos da escola',
-  'cuido das estufas',
-  'conserto relógios',
-  'faço pão no forno da praça',
-  'opero o elevador da mina',
-  'gravo cantos de aves',
+  'Mecânico',
+  'Enfermeira',
+  'Avó',
+  'Entregador',
+  'Professora',
+  'Produtor de kombucha',
 ]
+const aliases = [
+  ['Mateus', 'Rafael', 'Vicente'],
+  ['Nádia', 'Lúcia', 'Vera'],
+  ['Dona Neide', 'Dona Marta', 'Dona Inês'],
+  ['Rui', 'João', 'Davi'],
+  ['Maíra', 'Silvia', 'Ana'],
+  ['Seu Bento', 'Seu Rui', 'Seu Afonso'],
+]
+const cast = {
+  0: {
+    name: 'Iara',
+    room: 'Sala',
+    role: 'Moradora',
+    house_dialogue: 'Fiquei de guarda desde o amanhecer. Pode começar por mim.',
+    appearance: { face: 'oval', hair: 'long', coat: 'sweater' },
+  },
+  13: {
+    name: 'O Pregador',
+    room: 'Porão',
+    role: 'Pregador',
+    appearance: { face: 'long', hair: 'short', coat: 'trench', beard: true },
+    door_knock: 'O solo já se abriu. Por que esta casa continua fechada?',
+    door_dialogues: [
+      {
+        player: 'Quem vem com você?',
+        npc:
+          'A próxima humanidade. Você chama de Visitantes os seus herdeiros.',
+      },
+      {
+        player: 'O que pretende aqui?',
+        npc: 'Sair do sol. E ensinar vocês a acolher quem vem da terra.',
+      },
+    ],
+  },
+}
+for (const p of rules.scripted_encounters) cast[p.night * 3 - 2] = p
+
 function fresh(seed) {
   const s = {
     seed,
     rng: seed,
     day: 1,
     phase: 'Manhã',
-    energy: 4,
+    energy: meta.base_daily_energy,
+    coffee: true,
+    bonus: 0,
+    asked: [],
     people: [],
     queue: [],
     log: [],
     moves: [],
-    signal: 0,
     shield: false,
     stock: 2,
     errors: 0,
+    verdicts: [],
     food: 2,
     cat: false,
   }
@@ -76,17 +77,42 @@ function fresh(seed) {
     s.rng = (Math.imul(s.rng, 1664525) + 1013904223) >>> 0
     return s.rng / 4294967296
   }
-  for (let i = 0; i < 22; i++) {
-    const v = i > 1 && random() < 0.38,
-      job = Math.floor(random() * 6),
-      signals = tests.map(() => random() < (v ? 0.75 : 0.13))
+  let deck = []
+  const counts = Array(pool.length).fill(0)
+  for (let i = 0; i <= meta.total_days * 3; i++) {
+    if (!deck.length) deck = pool.map((_, j) => j)
+    const job = cast[i]
+      ? -1
+      : deck.splice(Math.floor(random() * deck.length), 1)[0]
+    const person = cast[i] || pool[job]
+    const v = job < 0 ? !!person.is_visitor : random() < 0.38
+    const possible = person.visitor_symptom_pool || tools.map((t) => t.id)
+    const signals = tools.map(
+      (t) =>
+        person.symptoms?.[t.id] ??
+        (v && possible.includes(t.id) && random() < 0.75)
+    )
+    if (v && !signals.some(Boolean))
+      signals[tools.findIndex((t) => t.id === possible[0])] = true
+    const variant = tools.map(() => Number(random() < 0.5))
+    if (!v && job >= 0 && job < 3) {
+      signals[2 - job] = true
+      variant[2 - job] = Number(job === 1)
+    }
+    const repeat = job < 0 ? 0 : counts[job]++
     s.people.push({
       id: i,
-      name: names[i],
       job,
       v,
       signals,
-      room: rooms[i % 4],
+      variant,
+      name: repeat ? aliases[job][repeat - 1] : person.name,
+      role: person.role || jobs[job],
+      appearance: person.appearance,
+      brings_cat: !!person.brings_cat,
+      is_alpha: !!person.is_alpha,
+      is_faction: person.is_faction || false,
+      room: person.room || rooms[i % 4],
       status: i ? 'ausente' : 'abrigado',
       seen: [],
       face: Math.floor(random() * 65536),
@@ -99,6 +125,9 @@ const visitor = (s) => s.people[s.queue[0]]
 function prepare(s) {
   s.phase = 'Noite'
   s.talk = null
+  s.asked = []
+  s.choice = null
+  s.test = null
   const start = 1 + 3 * (s.day - 1)
   s.queue = [start, start + 1]
   if ((s.people[start].face & 1) === 1) s.queue.push(start + 2)
@@ -111,9 +140,9 @@ function act(s, key, n) {
     s.end = i
     s.phase = 'Final'
   }
-  function spend() {
-    if (!s.energy) throw Error('Energia insuficiente')
-    s.energy--
+  function spend(cost) {
+    if (s.energy < cost) throw Error('Energia insuficiente')
+    s.energy -= cost
   }
   function log(t) {
     s.log.unshift('Dia ' + s.day + ' · ' + t)
@@ -129,13 +158,10 @@ function act(s, key, n) {
     if (key === 'pick' && inside.includes(p)) {
       s.choice = n
       s.test = null
-    } else if (key === 'tune' && s.signal < 5 && s.tuned !== s.day) {
-      if (inside.length < 2)
-        throw Error('São necessárias duas pessoas para transmitir.')
-      spend()
-      s.signal++
-      s.tuned = s.day
-      log('Acorde enviado à rede.')
+    } else if (key === 'coffee' && s.coffee && s.energy < 4) {
+      s.coffee = false
+      s.energy += meta.coffee_bonus_energy
+      log('Café consumido. Energia +1.')
     } else if (key === 'feed' && s.cat && s.food && !s.shield) {
       s.food--
       s.shield = true
@@ -149,7 +175,7 @@ function act(s, key, n) {
       check(inside.includes(a))
       if (key === 'test' && Number.isInteger(n) && tests[n]) {
         if (!a.seen.includes(n)) {
-          spend()
+          spend(tools[n].energy_cost)
           a.seen.push(n)
         }
         s.test = n
@@ -160,30 +186,63 @@ function act(s, key, n) {
             ' · ' +
             (key === 'kill'
               ? a.v
-                ? 'Espasmos. A transmissão cessou.'
+                ? 'Espasmos involuntários. Era um Visitante.'
                 : 'Três sacos mortuários. Era uma pessoa inocente.'
               : a.status)
         )
-        if (key === 'kill' && !a.v && ++s.errors >= 2) finish(4)
+        if (key === 'kill') {
+          s.verdicts.push({ day: s.day, name: a.name, visitor: a.v })
+          if (!a.v) s.errors++
+        }
         s.choice = null
       } else throw Error('Decisão inválida')
     }
   } else if (s.phase === 'Noite' && q) {
-    if (key === 'ask' && [0, 1].includes(n)) s.talk = n
-    else {
-      check(s.talk !== null && ['yes', 'no'].includes(key))
-      q.status = key === 'yes' ? 'abrigado' : 'recusado'
-      if (q.id === 1 && key === 'yes') s.cat = true
+    if (key === 'ask' && [0, 1].includes(n)) {
+      s.talk = n
+      if (!s.asked.includes(n)) s.asked.push(n)
+    } else {
+      check(s.asked.length === 2 && ['yes', 'no'].includes(key))
+      const open = key === 'yes'
+      q.status = open ? 'abrigado' : 'recusado'
+      if (q.is_alpha && !inside.length) {
+        q.status = 'arrombou a porta'
+        finish(2)
+      } else if (q.is_faction === 'fema' && open) {
+        q.status = 'inspeção'
+        if (inside.length) {
+          inside[0].status = 'confiscado'
+          log(inside[0].name + ' foi levado pela quarentena.')
+          if (inside.length === 1) finish(3)
+        }
+      } else if (q.is_faction === 'vigilante') {
+        log(
+          'Vistoria do Vigilante · pupilas estáveis, dentes naturais, mãos ' +
+            (s.errors ? 'manchadas de sangue.' : 'limpas.')
+        )
+        q.status = s.errors >= 2 ? 'condenação' : 'vistoria concluída'
+        if (s.errors >= 2) finish(4)
+      } else if (open) {
+        if (q.brings_cat) s.cat = true
+        if (!q.v && q.job === 3) s.bonus = 1
+        if (!q.v && q.job === 5) s.stock++
+      }
       log(q.name + ' · ' + q.status)
       s.queue.shift()
       s.talk = null
-      if (!s.queue.length) {
+      s.asked = []
+      if (s.phase === 'Final') s.queue = []
+      else if (!s.queue.length) {
         s.phase = 'Madrugada'
         const group = home(s),
           bad = group.filter((a) => a.v),
           good = group.filter((a) => !a.v)
-        s.news = 'Os cabos resistiram até a manhã.'
-        if (bad.length >= 2 && good.length && !s.shield) {
+        s.news = 'Nada se moveu no corredor até o amanhecer.'
+        if (
+          bad.length >= meta.visitor_kill_threshold &&
+          good.length &&
+          !s.shield
+        ) {
           const victim = good.pop()
           victim.status = 'morto'
           s.news = victim.name + ' caiu quando o piso se abriu.'
@@ -194,13 +253,11 @@ function act(s, key, n) {
         s.result =
           bad.length > good.length
             ? 2
-            : s.day < 7
+            : s.day < meta.total_days
             ? null
             : !good.length
             ? 1
-            : s.signal >= 5
-            ? 0
-            : 3
+            : 0
       }
     }
   } else if (s.phase === 'Madrugada' && key === 'next') {
@@ -208,14 +265,17 @@ function act(s, key, n) {
     else {
       s.day++
       s.phase = 'Manhã'
-      s.energy = 3 + (s.day % 2)
+      s.energy = meta.base_daily_energy + s.bonus
+      s.bonus = 0
+      s.coffee = true
     }
   } else throw Error('Fase inválida')
   s.moves.push([key, n ?? null])
 }
 function restore(raw) {
-  const { seed, moves } = JSON.parse(raw)
+  const { seed, moves, version } = JSON.parse(raw)
   if (
+    version !== 2 ||
     !Number.isInteger(seed) ||
     seed < 0 ||
     seed > 4294967295 ||
@@ -234,118 +294,74 @@ function restore(raw) {
 
 export { tests, clues, notes, endings, rooms, jobs, home, visitor }
 
-const calls = [
-  'Os sinos tocaram debaixo da escola. Trouxe o último badalo.',
-  'As flores viraram para baixo. Guardei as sementes no forro.',
-  'Todos os relógios pararam. Só o meu continua andando para trás.',
-  'A massa cresceu com o forno apagado. Eu trouxe farinha.',
-  'O elevador subiu vazio. Alguém tinha apertado o botão do fundo.',
-  'Minha fita gravou um pássaro que desapareceu no primeiro dia.',
-]
-const memories = [
-  'A corda arrancou a pele da minha mão quando o sino caiu.',
-  'Enterrei as mudas na sombra e vim pelo muro da horta.',
-  'A mola do relógio cortou meu polegar. Ainda dói.',
-  'Dormi no saco de farinha. Sacuda meu casaco se quiser ver.',
-  'Saí pelo cabo de aço. O último degrau cedeu.',
-  'Tentei soltar as aves. Nenhuma quis sair.',
-]
-const broadcasts = [
-  'A sirene falhou na segunda nota.',
-  'Um pedido de socorro no meio da previsão do tempo.',
-  'O barulho de uma pá raspando numa pedra.',
-  'O hino do vale tocado numa flauta de barro.',
-  'Uma criança contando janelas.',
-  'O apito das seis. Fazia anos que eu não ouvia.',
-]
-const relays = {
-  4: [
-    'pale',
-    'Trouxe a bobina da antena. Quando passo perto de um espelho, ela capta a voz de quem está atrás de mim.',
-    'O que o espelho disse?',
-    'Uma rua inteira pediu para entrar. Não virei para olhar.',
-  ],
-  7: [
-    'agents',
-    'Trabalho no arquivo da estação. Aqui estão as fitas de cada casa que deixou de responder.',
-    'Pode tocar a última fita?',
-    'É só ruído. Se ouvir com atenção, parece chuva num telhado de zinco.',
-  ],
-  10: [
-    'cult',
-    'O coral da escola aprendeu a sustentar uma nota durante o dia todo. Na saída, contei uma voz a mais.',
-    'Como calar essa nota?',
-    'Cante outra meio tom abaixo. A interferência confunde o solo.',
-  ],
-  13: [
-    'pale',
-    'A sombra da torre chegou até a minha janela. Moro do outro lado da serra.',
-    'A torre ainda está lá?',
-    'Só a sombra. Os cabos estão pendurados no ar.',
-  ],
-  16: [
-    'guard',
-    'Passei a noite vigiando os repetidores. Um deles liga sempre que alguém adormece.',
-    'Quem está transmitindo?',
-    'O último operador. Enterramos o gravador com ele.',
-  ],
-  19: [
-    'agents',
-    'Sou a última pessoa do arquivo. Os diários de amanhã já estão escritos.',
-    'Como termina o meu?',
-    'Há uma página em branco. Ela ainda está quente.',
-  ],
+export function doorScene(p) {
+  if (p?.is_alpha) return 'special_pale_visitor'
+  if (p?.is_faction) return 'special_' + p.is_faction
+  return p?.id === 13 ? 'special_cult' : 'night_peephole'
 }
-export const doorScene = (p) => relays[p?.id]?.[0] ?? 'night'
-export function dialogue(p) {
-  const intro =
-    p.id === 1
-      ? 'Sou Nilo, do andar de cima. Meu gato ouviu o piso cantar. Posso entrar com ele?'
-      : 'Eu ' + jobs[p.job] + '. ' + calls[p.job]
-  const questions = ['Como você escapou?', 'O que ouviu no rádio?']
-  const replies = [
-    p.id === 1
-      ? 'Segui o gato pela escada. Com ração ele vigia as tábuas a noite toda.'
-      : p.signals[1]
-      ? 'Não sei. Corri até perder o ar. Agora a rua toda parece respirar comigo.'
-      : memories[p.job],
-    p.signals[0]
-      ? 'Ouvi você fazer essa pergunta. Uns minutos antes de chegar aqui.'
-      : broadcasts[p.face % broadcasts.length],
-  ]
-  const relay = relays[p.id]
-  if (relay) {
-    questions[0] = relay[2]
-    replies[0] =
-      relay[3] +
-      (p.signals[1]
-        ? ' [O peito não se move durante a fala.]'
-        : ' [Respira fundo.]')
+const stories = [
+  'Desci no fosso da oficina. A graxa não sai das unhas.',
+  'Fiquei dois dias sem dormir no posto. Meus olhos ardem.',
+  'Uso dentadura. Meu neto guardava a caixa para mim.',
+  'A moto fundiu. Guardei uma lata de energético para amanhã.',
+  'Na escola, eu anotava os boletins para a turma.',
+  'Trouxe uma garrafa de kombucha. Fermentou no escuro.',
+]
+export function dialogue(p, house = false) {
+  const source = cast[p.id] || pool[p.job]
+  const story = source.house_dialogue || stories[p.job] || source.door_knock
+  const exchanges = [...(source.door_dialogues || [])]
+  if (p.is_faction === 'fema')
+    exchanges.push({
+      player: 'Quantos vão levar?',
+      npc: 'Um. O primeiro da lista. Se for o último, a casa será interditada.',
+    })
+  if (p.is_faction === 'vigilante')
+    exchanges.push({
+      player: 'O que quer examinar?',
+      npc: 'Olhos, mãos e dentes. Agora me explique cada morte nesta casa.',
+    })
+  if (!exchanges.length)
+    exchanges.push(
+      { player: 'Onde passou o dia?', npc: story },
+      {
+        player: 'O que lembra da transmissão?',
+        npc: p.v
+          ? 'Nada. Só aquele chiado debaixo do chão.'
+          : p.job === 4
+          ? notes[0]
+          : 'O calor passou de 68 graus. Mandaram vedar tudo.',
+      }
+    )
+  return {
+    intro: house ? story : source.door_knock,
+    questions: exchanges.map((e) => e.player),
+    replies: exchanges.map((e) => e.npc),
   }
-  return { intro: relay?.[1] ?? intro, questions, replies }
 }
-const excuses = [
-  'O retorno do seu rádio está atrasado. Já tentou desligar?',
-  'Tenho medo de puxar o ar. Ainda sinto a fumaça.',
-  'É o medo. Encoste a mão, vai sentir os dois.',
-  'Gritei a tarde inteira. Minha garganta está em carne viva.',
-  'Olhe a janela. O vidro rachou no meio.',
-  'O filme pegou calor. Tente outro rolo.',
+const misleading = [
+  'Graxa seca sob as unhas. O cheiro de óleo ainda é forte.',
+  'Olhos vermelhos após dois dias sem sono. O foco permanece estável.',
+  'Dentes brancos e uniformes. A borda da prótese aparece junto à gengiva.',
 ]
-const ordinary = [
-  'Esperei o sinal. Posso falar agora?',
-  'O ar aqui dentro é melhor.',
-  'Está mais lento agora. Obrigado.',
-  'Quer que eu repita a nota?',
-  'Posso baixar os braços?',
-  'Posso guardar essa foto?',
-]
+export function finding(p, i) {
+  if (!p.v && p.job >= 0 && p.job < 3 && i === 2 - p.job)
+    return misleading[p.job]
+  return tools[i][p.signals[i] ? 'visitor_clues' : 'human_clues'][p.variant[i]]
+}
 export function reading(p, i) {
-  return (p.signals[i] ? excuses : ordinary)[i]
+  return [
+    'Posso fechar a boca agora?',
+    'Essa luz machuca.',
+    'Não tenho água para lavar as mãos.',
+    'Está muito quente aqui.',
+    'O chiado ainda não passou.',
+    'O que apareceu na foto?',
+  ][i]
 }
 
 function serialize(s) {
-  return JSON.stringify({ version: 1, seed: s.seed, moves: s.moves })
+  return JSON.stringify({ version: 2, seed: s.seed, moves: s.moves })
 }
 
 export class GameEngine {
@@ -362,7 +378,7 @@ export class GameEngine {
   }
   persist() {
     try {
-      localStorage.setItem('vigilia.auto', serialize(this.state))
+      localStorage.setItem('vigilia.v2.auto', serialize(this.state))
       this.storageError = false
     } catch {
       this.storageError = true
@@ -371,7 +387,7 @@ export class GameEngine {
   loadSave(manual = false) {
     try {
       this.state = restore(
-        localStorage.getItem(manual ? 'vigilia.manual' : 'vigilia.auto')
+        localStorage.getItem(manual ? 'vigilia.v2.manual' : 'vigilia.v2.auto')
       )
       return true
     } catch {
@@ -388,13 +404,21 @@ export class GameEngine {
   saveWithKombucha() {
     const copy = structuredClone(this.state)
     act(copy, 'save')
-    localStorage.setItem('vigilia.manual', serialize(copy))
+    localStorage.setItem('vigilia.v2.manual', serialize(copy))
     this.state = copy
     this.persist()
     return copy
   }
   inspectResident(residentId, toolId) {
-    const i = typeof toolId === 'string' ? tests.indexOf(toolId) : toolId
+    const i =
+      typeof toolId === 'string'
+        ? tools.findIndex(
+            (t, j) =>
+              t.id === toolId ||
+              tests[j] === toolId ||
+              tests[j].replace('OLHAR ', '') === toolId
+          )
+        : toolId
     if (!tests[i] || !Number.isInteger(i)) throw Error('Exame inválido')
     if (this.state.choice !== residentId) this.act('pick', residentId)
     return this.act('test', i)

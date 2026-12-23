@@ -1,7 +1,7 @@
 import {
   GameEngine,
   tests,
-  clues,
+  finding,
   dailyClues,
   notes,
   endings,
@@ -34,6 +34,10 @@ const table = (rows) =>
   '</table>'
 const scenes = {
   menu: 'Menu',
+  intro: 'Boletim',
+  inspect: 'Exames',
+  killer: 'Confronto',
+  death: 'Morte',
   day: 'Casa',
   night: 'Porta',
   kill: 'Eliminação',
@@ -52,20 +56,27 @@ let room = rooms[0],
   question = null
 let menu = true,
   timer
-$('sound').onclose = () => {
-  const s = game.getState()
-  audio.setScene(
-    menu
-      ? 'menu'
-      : s.phase === 'Final'
-      ? !$('credits').open
-        ? 'end' + s.end
-        : 'credits'
-      : s.phase === 'Noite'
-      ? doorScene(visitor(s))
-      : 'day',
-    s?.day || 1
+let activeScene = 'menu',
+  initialized = false
+function sceneForDoor(p) {
+  const id = doorScene(p)
+  return (
+    {
+      special_pale_visitor: 'pale',
+      special_fema: 'agents',
+      special_cult: 'cult',
+      special_vigilante: 'guard',
+      night_peephole: 'night',
+    }[id] || id
   )
+}
+$('sound').onclose = () =>
+  audio.setScene(activeScene, game.getState()?.day || 1)
+function unlockAudio() {
+  audio.unlock().catch(() => {})
+  if (initialized) return
+  initialized = true
+  audio.ready?.then(() => showTracks(audio.mapping()))
 }
 game.loadSave()
 view.init($('screen'))
@@ -151,14 +162,23 @@ function render(action = '') {
     scene = menu
       ? 'menu'
       : phase === 'Noite'
-      ? doorScene(p)
+      ? sceneForDoor(p)
       : phase === 'Final'
       ? 'end' + s.end
+      : phase === 'Manhã'
+      ? 'intro'
+      : victim
+      ? 'death'
+      : i != null
+      ? 'inspect'
       : 'day'
+  activeScene = scene
   if (phase === 'Dia' && p) room = p.room
   $('meter').textContent = menu
     ? ''
-    : `Dia ${s.day}/7 · ${phase} · Energia ${s.energy} · Acordes ${s.signal}/5`
+    : `DIA ${s.day}/7 · ${phase.toUpperCase()} · Energia ${'●'.repeat(
+        s.energy
+      )}${'○'.repeat(Math.max(0, 4 - s.energy))} · Abrigados ${home(s).length}`
   document.body.dataset.mode = mode
   if (menu) {
     html =
@@ -176,15 +196,27 @@ function render(action = '') {
       primary('dismiss', 'Baixar a arma')
   } else if (phase === 'Manhã') {
     html =
-      '<h2>TV de emergência</h2><blockquote>“' +
-      notes[s.day - 1] +
-      '”</blockquote><b>' +
+      '<h2>' +
       dailyClues[s.day - 1] +
-      '.</b><p>O calor também altera exames humanos. Compare pistas antes de agir.</p>' +
+      '</h2><blockquote>“' +
+      notes[s.day - 1] +
+      '”</blockquote><p>O calor também altera exames humanos. Compare pistas antes de agir.</p>' +
       occupants(s) +
+      s.verdicts
+        .filter((v) => v.day === s.day - 1)
+        .map(
+          (v) =>
+            '<p>' +
+            v.name +
+            (v.visitor
+              ? ' · Espasmos confirmados. Visitante.'
+              : ' · Três sacos mortuários. Humano inocente.') +
+            '</p>'
+        )
+        .join('') +
       primary('start', 'Entrar na casa')
   } else if (phase === 'Dia' && p) {
-    const d = dialogue(p)
+    const d = dialogue(p, true)
     html =
       '<h2>' +
       p.name +
@@ -201,8 +233,8 @@ function render(action = '') {
         .map((name, j) =>
           btn(
             'test',
-            (j === 5 ? 'Câmera de aura' : name) +
-              (p.seen.includes(j) ? (p.signals[j] ? ' !' : ' ✓') : ''),
+            (j === 2 ? 'Olhar mãos / unhas' : name) +
+              (p.seen.includes(j) ? ' ✓' : ''),
             j,
             !s.energy && !p.seen.includes(j),
             j === i ? 'primary' : ''
@@ -212,8 +244,8 @@ function render(action = '') {
       '</div>' +
       (i != null
         ? '<p><b>' +
-          (p.signals[i] ? clues[i] : 'Leitura normal') +
-          '.</b></p><blockquote>“' +
+          finding(p, i) +
+          '</b></p><blockquote>“' +
           reading(p, i) +
           '”</blockquote>'
         : '<p>Escolha uma leitura.</p>') +
@@ -222,7 +254,7 @@ function render(action = '') {
       btn('out', 'Expulsar') +
       btn('kill', 'Eliminar', '', false, 'danger') +
       '</div>' +
-      btn('door', 'Encerrar o dia / Ir para a porta')
+      btn('door', 'Trancar portas / Anoitecer')
   } else if (phase === 'Dia') {
     const group = home(s)
     const residents = group.filter((a) => a.room === room)
@@ -241,7 +273,7 @@ function render(action = '') {
         )
         .join('') +
       '</div>' +
-      '<p>Reúna dois moradores para enviar cinco acordes de resgate, um por dia.</p>' +
+      '<p>Café e Kombucha na cozinha. Ração no corredor. Compare os sinais antes de decidir.</p>' +
       (residents.length
         ? '<div class="row">' +
           residents
@@ -249,26 +281,23 @@ function render(action = '') {
             .join('') +
           '</div>'
         : '<p>Ninguém aqui.</p>') +
-      btn(
-        'tune',
-        s.signal >= 5
-          ? 'Frequência completa'
-          : s.tuned === s.day
-          ? 'Acorde transmitido'
-          : 'Transmitir acorde · 1 energia',
-        '',
-        !s.energy || s.tuned === s.day || home(s).length < 2 || s.signal >= 5
-      ) +
-      (s.cat
+      (room === 'Cozinha'
+        ? btn(
+            'coffee',
+            s.coffee ? 'Café · +1 energia' : 'Café consumido',
+            '',
+            !s.coffee || s.energy >= 4
+          ) + btn('save', 'Salvar · Kombucha ' + s.stock, '', !s.stock)
+        : '') +
+      (room === 'Corredor' && s.cat
         ? btn(
             'feed',
-            s.shield ? 'Gato de vigia' : 'Alimentar gato · Ração ' + s.food,
+            s.shield ? 'Gato de vigia' : 'Ração · ' + s.food,
             '',
             s.shield || !s.food
           )
         : '') +
-      btn('save', 'Salvar · Kombucha ' + s.stock, '', !s.stock) +
-      primary('door', 'Encerrar o dia / Ir para a porta')
+      primary('door', 'Trancar portas / Anoitecer')
   } else if (phase === 'Noite' && !peek) {
     html = '<h2>TOC. TOC. TOC.</h2>' + primary('peek', 'Olhar pelo olho mágico')
   } else if (phase === 'Noite') {
@@ -279,14 +308,29 @@ function render(action = '') {
       '</h2><blockquote>“' +
       d.intro +
       '”</blockquote>' +
-      d.questions.map((t, j) => btn('ask', t, j, s.talk === j)).join('') +
+      d.questions
+        .map((t, j) => btn('ask', t, j, s.asked.includes(j)))
+        .join('') +
       (s.talk == null
-        ? '<p>Interrogue antes de abrir.</p>'
-        : '<blockquote>“' +
-          d.replies[s.talk] +
-          '”</blockquote><div class="row">' +
-          primary('yes', 'Abrir a porta') +
-          btn('no', 'Mandar embora') +
+        ? ''
+        : '<blockquote>“' + d.replies[s.talk] + '”</blockquote>') +
+      (scene === 'guard' && s.asked.length === 2
+        ? '<p>O Vigilante ilumina seus olhos, mãos e dentes. ' +
+          (s.errors >= 2
+            ? 'Ele encontra o sangue. A arma continua apontada.'
+            : 'Ele baixa a lanterna.') +
+          '</p>'
+        : '') +
+      (s.asked.length < 2
+        ? '<p>Faça as duas perguntas antes de decidir.</p>'
+        : '<div class="row">' +
+          primary(
+            'yes',
+            scene === 'agents' && home(s).length
+              ? 'Abrir a porta · Entregar ' + home(s)[0].name
+              : 'Abrir a porta'
+          ) +
+          btn('no', 'Recusar entrada') +
           '</div>')
   } else if (phase === 'Madrugada') {
     html =
@@ -321,7 +365,7 @@ function render(action = '') {
       '</summary>' +
       s.log.map((line) => '<p>' + line + '</p>').join('') +
       '</details>'
-  document.querySelector('main > [data-key=save]')?.remove()
+  document.querySelectorAll('main > .supply').forEach((el) => el.remove())
   $('panel').innerHTML =
     html + (game.storageError ? '<p>Falha ao salvar. Exporte o JSON.</p>' : '')
   typeDialogue()
@@ -343,15 +387,23 @@ function render(action = '') {
     zoomTarget: i,
     paranoia,
     room: p?.room || room,
+    cat: s?.cat,
     end: s?.end,
     day: s?.day || 1,
   })
   $('panel').scrollTop = 0
-  const flask = $('panel').querySelector('[data-key=save]')
-  if (flask) {
-    flask.title = 'Beber Kombucha e salvar'
-    document.querySelector('main').append(flask)
+  for (const k of ['save', 'coffee', 'feed']) {
+    const item = $('panel').querySelector('[data-key=' + k + ']')
+    if (item) {
+      item.classList.add('supply')
+      document.querySelector('main').append(item)
+    }
   }
+  $('frame').classList.remove('back')
+  $('turnPhoto').setAttribute('aria-pressed', 'false')
+  $('turnPhoto').textContent = 'Virar fotografia'
+  $('annotation').textContent =
+    mode === 'aura' ? p.name + ' · Dia ' + s.day + ' — ' + finding(p, 5) : ''
   $('frame').classList.toggle('photo', mode === 'aura')
   clearTimeout(timer)
   audio.setDoorClosed(phase === 'Noite')
@@ -367,7 +419,7 @@ function render(action = '') {
     audio.playSfx('static')
     audio.playSfx('beep')
   }
-  if (action === 'tune') audio.playSfx('beep')
+  if (['coffee', 'save', 'feed'].includes(action)) audio.playSfx('beep')
   if (action === 'peek') animate($('frame'), 'reveal')
   if (mode === 'door') {
     animate($('panel'), 'stamp')
@@ -396,10 +448,14 @@ function inspect() {
     (s
       ? 'Semente ' + s.seed + ' · RNG ' + s.rng + ' · ' + s.phase
       : 'Partida ainda não iniciada') +
-    '</p><p>Manhã → Dia → Noite → Madrugada<br>↑____________________↵ ou Final<br>Dia → Julgamento</p><p>Visitante por sorteio após Nilo · 38%</p>' +
+    '</p><p>Manhã → Dia → Noite → Madrugada<br>↑____________________↵ ou Final<br>Noite → Desfecho especial</p><p>Civil sorteado · 38% de chance de ser Visitante. Cada sinal elegível tem 75% de chance antes da garantia de ao menos um sinal. Nos humanos, as condições pessoais podem confundir a leitura.</p>' +
     table([
-      ['Sinal', 'Humano', 'Visitante'],
-      ...tests.map((t) => [t, '13%', '75%']),
+      ['Região', 'Possível confusão', 'Elegível'],
+      ...tests.map((t, j) => [
+        t,
+        ['Dentadura', 'Cansaço', 'Graxa', 'Atrito', 'Poeira', 'Granulação'][j],
+        '75%',
+      ]),
     ])
   $('inspector').querySelector('[data-key=export]').disabled = !s
   $('inspector').querySelector('output').textContent = ''
@@ -428,10 +484,22 @@ document.addEventListener('click', (e) => {
       setTimeout(() => URL.revokeObjectURL(a.href), 1000)
       return
     }
-    audio.unlock().catch(() => {})
+    unlockAudio()
+    if (k === 'flip') {
+      $('frame').classList.remove('flip')
+      const back = $('frame').classList.toggle('back')
+      b.setAttribute('aria-pressed', String(back))
+      b.textContent = back ? 'Ver fotografia' : 'Virar fotografia'
+      audio.playSfx('click')
+      return
+    }
     if (k === 'audio') return $('sound').showModal()
-    if (k === 'mute') {
-      b.textContent = audio.toggleMute() ? 'Ativar som' : 'Silenciar'
+    if (k === 'mute' || k === 'muteHUD') {
+      const muted = audio.toggleMute()
+      $('muteHUD').textContent = muted ? 'Som: OFF' : 'Som: ON'
+      document.querySelector('[data-key=mute]').textContent = muted
+        ? 'Ativar som'
+        : 'Silenciar'
       return
     }
     if (k === 'preview') {
@@ -502,6 +570,7 @@ $('import').onchange = async (e) => {
   const file = e.target.files[0]
   if (!file) return
   try {
+    unlockAudio()
     game.importForensicJSON(await file.text())
     menu = false
     victim = null
@@ -517,7 +586,7 @@ $('import').onchange = async (e) => {
 }
 $('credits').onclose = () =>
   audio.setScene('end' + game.getState().end, game.getState().day)
-audio.ready?.then(() => showTracks(audio.mapping()))
+
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'F2' || e.repeat) return
   e.preventDefault()

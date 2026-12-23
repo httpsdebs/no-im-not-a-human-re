@@ -2,28 +2,27 @@
 
 # Vigília Solar
 
-O sol derreteu as antenas da Serra do Vidro. À noite, o solo devolve as vozes que o rádio perdeu. Você tem sete dias para transmitir cinco acordes e guiar o resgate.
+De dia, o asfalto derrete. À noite, os Visitantes saem do solo imitando os sobreviventes. Mantenha a casa segura até a manhã do oitavo dia.
 
-## Jogar
+## Como jogar
 
-Abra o jogo em um navegador com WebGL2. Para jogar no computador, execute `python3 -m http.server 8000 --bind 127.0.0.1` na raiz do projeto e abra [a página local](http://127.0.0.1:8000/).
+Abra [Vigília Solar](https://httpsdebs.github.io/no-im-not-a-human-re/) em um navegador com WebGL2. Para jogar no computador, execute `python3 -m http.server 8000 --bind 127.0.0.1` na raiz do projeto e abra [a página local](http://127.0.0.1:8000/).
 
-1. Inicie a vigília e acompanhe o boletim da TV. Clique na fala para concluir a leitura. A opção de reduzir movimento do dispositivo também desativa a digitação e os clarões.
-2. Escolha um cômodo, converse com um morador e compare Eco, Fôlego, Pulso, Voz, Sombra e Câmera de Aura. Cada exame novo custa um ponto de energia. Releituras são gratuitas. Calor, lesões e medo podem causar falsos positivos.
-3. Reúna dois moradores e reserve um ponto de energia para transmitir um acorde por dia. Clique na garrafa de Kombucha para guardar um registro manual. As decisões também são salvas automaticamente no navegador.
-4. Quando ouvir as batidas, olhe pelo olho mágico e faça ao menos uma pergunta antes de abrir a porta ou mandar a pessoa embora.
-5. Um Visitante espera. Dois ou mais atacam durante a madrugada, salvo se o gato estiver de vigia. A ração protege por uma noite. Se os Visitantes superarem os humanos, a casa cai. Eliminar dois inocentes leva ao julgamento de Miro.
-6. Após a sétima noite, a ocupação da casa e os acordes enviados decidem o desfecho. Consulte o relatório nos créditos para revelar as identidades.
+- **Manhã.** Acompanhe o boletim da TV. Clique na legenda para completar a fala. A preferência de movimento reduzido desativa a digitação e os clarões.
+- **Dia.** Procure os moradores na sala, cozinha, corredor e porão. Perguntas são gratuitas. Compare dentes, olhos, mãos, axilas, ouvidos e a fotografia de aura. Vire a foto para ler o verso. Cada exame novo custa um ponto de energia. Consulte novamente uma pista sem custo. Ferimentos, cansaço e graxa confundem a triagem.
+- **Recursos.** Você começa com três pontos de energia. Tome café na cozinha para obter um ponto extra. A Kombucha guarda uma partida manual. Se acolher Helena, ofereça ração ao gato no corredor para proteger a casa por uma noite.
+- **Noite.** Olhe pelo olho mágico. Faça duas perguntas antes de decidir. Pense nas consequências de ficar só, entregar moradores ou eliminar inocentes.
+- **Madrugada.** Um Visitante espera. Dois ou mais podem matar uma pessoa. A maioria de Visitantes toma a casa. Ao fim da partida, abra o relatório e os créditos para conferir as identidades e as consequências das decisões.
 
-## Trilha do computador
+## Trilha no computador
 
-O jogo tenta abrir `trilha_manifest.json` na raiz. O arquivo contém uma lista JSON de nomes, por exemplo `["02 abertura.mp3", "04 casa.mp3"]`. Coloque as músicas correspondentes em `trilha/`. O navegador libera o áudio após a primeira interação. A faixa de cada cena é carregada sob demanda.
+Na primeira interação, o jogo procura `trilha_manifest.json` e depois `trilha/manifest.json`. O arquivo contém uma lista JSON de nomes de arquivos dentro de `trilha/`, por exemplo `["02 abertura.mp3", "04 casa.mp3"]`. Os nomes podem conter acentos, espaços e pontuação. O jogo indexa os prefixos de 02 a 34 e transmite apenas a música da cena atual.
 
-Sem manifesto, a síntese cria a ambiência. Use **Pasta de trilha** para selecionar arquivos do dispositivo com prefixos de 02 a 34. A seleção vale apenas para a sessão. O repositório ignora o manifesto, a pasta de áudio e o link simbólico de mesmo nome.
+Quando a trilha não está disponível, o navegador sintetiza o som. Use **Pasta de trilha** para escolher sua própria pasta ou arquivos avulsos. A seleção vale para a sessão. O repositório ignora o áudio, os manifestos e o link simbólico da pasta.
 
-## Inspetor
+## Registros e inspetor
 
-Pressione F2 ou use **DEV / RE** durante a partida. O inspetor mostra a semente, as probabilidades e o fluxo de estados. Permite restaurar o registro manual, importar e exportar a sequência de decisões ou iniciar outra partida com a mesma semente.
+O navegador salva automaticamente as decisões. F2 ou **DEV / RE** abre o inspetor de estados, com semente, probabilidades, fluxo da partida e importação ou exportação de JSON. O registro manual é independente do automático. Os registros da versão anterior permanecem separados e não podem ser reproduzidos com as regras novas.
 
 ## Testes
 

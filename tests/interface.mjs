@@ -16,6 +16,10 @@ const ctx = new Proxy(
 const element = (id) =>
   (nodes[id] ??= {
     dataset: {},
+    style: {},
+    setAttribute: noop,
+    removeAttribute: noop,
+    animate: noop,
     clientWidth: Number(process.argv[2]) || 1280,
     clientHeight: Number(process.argv[3]) || 800,
     add: noop,
@@ -23,9 +27,10 @@ const element = (id) =>
     append: noop,
     addEventListener: noop,
     querySelectorAll: () => [],
-    classList: { add: noop, remove: noop, toggle: noop },
+    classList: { contains: () => false, add: noop, remove: noop, toggle: noop },
     getContext: (k) => (k === '2d' ? ctx : null),
-    querySelector: (selector) => (selector.includes('save') ? null : {}),
+    querySelector: (selector) =>
+      selector.match(/save|coffee|feed/) ? null : {},
     reportValidity: () => true,
     showModal() {
       this.open = true
@@ -50,6 +55,7 @@ Object.assign(globalThis, {
   },
   document: {
     body: element('body'),
+    querySelectorAll: () => [],
     getElementById: element,
     createElement: element,
     addEventListener: (k, f) => (events[k] = f),
@@ -61,7 +67,7 @@ Object.assign(globalThis, {
 })
 await import('../src/main.js')
 const click = (key, n = '') => {
-  const button = { dataset: { key, n: String(n) } }
+  const button = { setAttribute: noop, dataset: { key, n: String(n) } }
   events.click({ target: { closest: () => button } })
   assert.ok(!nodes.panel.innerHTML.includes('<table'))
 }
@@ -88,29 +94,41 @@ for (let end = 0; end < 5; end++) {
   for (let d = 1; d <= 7; d++) {
     click('start')
     if (d === 1) {
+      click('room', 1)
+      click('coffee')
+      assert.equal(read().energy, 4)
       click('save')
+      click('room', 0)
       click('pick', 0)
       click('talk', 1)
       for (let x = 0; x < 4; x++) click('test', x)
-      click(end === 1 ? 'out' : 'keep')
-    } else if (end === 0) {
-      if (d < 7) click('tune')
-      if (d === 2) {
-        click('feed')
-        click('pick', 0)
-        click('test', 4)
-        click('test', 5)
-        click('keep')
-      }
-    } else if (end === 4) {
-      for (const id of [0, 1]) {
-        click('room', id)
+      click(end === 2 ? 'out' : 'keep')
+    }
+    if (d === 2 && end === 0) {
+      click('room', 0)
+      click('pick', 0)
+      click('test', 4)
+      click('test', 5)
+      assert.equal(document.body.dataset.mode, 'aura')
+      click('flip')
+      click('flip')
+      click('keep')
+    }
+    if (d === 4 && end === 1) {
+      click('room', 0)
+      click('pick', 0)
+      click('out')
+    }
+    if (d === 3 && end === 4) {
+      click('room', 2)
+      click('feed')
+      for (const id of [1, 4]) {
+        click('room', id === 1 ? 0 : 2)
         click('pick', id)
         click('kill')
         assert.equal(document.body.dataset.mode, 'death')
         click('dismiss')
       }
-      break
     }
     click('door')
     while (read().phase === 'Noite') {
@@ -119,12 +137,16 @@ for (let end = 0; end < 5; end++) {
       assert.ok(!nodes.panel.innerHTML.includes('data-key="yes"'))
       click('peek')
       assert.equal(document.body.dataset.mode, 'peephole')
-      click('ask', p.id % 2)
-      assert.match(nodes.panel.innerHTML, /Abrir a porta/)
+      click('ask', 0)
+      click('ask', 1)
+      assert.match(nodes.panel.innerHTML, /data-key="yes"/)
       click(
-        (end === 2 ? p.v : [0, 4].includes(end) && p.id === 1) ? 'yes' : 'no'
+        (end === 3 && p.id === 10) || (end === 4 && [1, 4].includes(p.id))
+          ? 'yes'
+          : 'no'
       )
     }
+    if (read().phase === 'Final') break
     assert.match(nodes.panel.innerHTML, /Madrugada/)
     click('next')
     if (read().phase === 'Final') break

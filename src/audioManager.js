@@ -1,17 +1,21 @@
 const groups = {
-  menu: [2, 3],
+  intro: [2],
+  menu: [3, 2],
   day: [4, 16],
+  inspect: [5, 16],
   night: [7, 11, 21, 26],
   kill: [6],
-  pale: [5],
+  pale: [5, 24],
   agents: [9],
   cult: [19],
   guard: [20],
-  end0: [8, 27],
+  end0: [8],
   end1: [10],
-  end2: [12, 28],
-  end3: [23],
-  end4: [29],
+  end2: [12],
+  end3: [27],
+  end4: [23],
+  killer: [28],
+  death: [30, 31],
   credits: [32],
 }
 export class AudioEngine {
@@ -23,35 +27,46 @@ export class AudioEngine {
     this.scene = 'menu'
     this.day = 1
     this.paranoia = 0
-    this.ready = this.loadManifest()
+    this.ready = null
+  }
+  initManifest() {
+    return (this.ready ??= this.loadManifest())
   }
   async loadManifest() {
-    try {
-      const response = await fetch('./trilha_manifest.json', {
-        cache: 'no-cache',
-      })
-      if (!response.ok) return false
-      const titles = await response.json()
-      if (!Array.isArray(titles) || this.manual) return false
-      for (const item of titles) {
-        if (typeof item !== 'string') continue
-        const name = item.replace(/^(?:\.\/)?trilha\//, '')
-        if (/[\/\\\x00-\x1f]/.test(name) || !/\.mp3$/i.test(name)) continue
-        const id = Number(name.match(/^(\d{2})(?!\d)/)?.[1])
-        if (id >= 2 && id <= 34) {
-          this.files[id] = { name, src: './trilha/' + encodeURIComponent(name) }
+    for (const url of ['./trilha_manifest.json', './trilha/manifest.json']) {
+      if (this.manual) return false
+      try {
+        const response = await fetch(url, { cache: 'no-store' })
+        if (!response.ok) continue
+        const titles = await response.json()
+        if (!Array.isArray(titles) || this.manual) continue
+        const files = {}
+        for (const item of titles) {
+          if (typeof item !== 'string') continue
+          const name = item.replace(/^(?:\.\/)?trilha\//, '')
+          if (/[\/\\\x00-\x1f]/.test(name) || !/\.mp3$/i.test(name)) continue
+          const id = Number(name.match(/^(\d{2})(?!\d)/)?.[1])
+          if (id >= 2 && id <= 34) {
+            files[id] = { name, src: './trilha/' + encodeURIComponent(name) }
+          }
         }
+        if (!Object.keys(files).length) continue
+        this.files = files
+        this.sync()
+        return true
+      } catch {
+        // Tente o segundo manifesto ou mantenha o som sintetizado.
       }
-      this.sync()
-      return Object.keys(this.files).length > 0
-    } catch {
-      return false
     }
+    return false
   }
   async unlock() {
-    if (!window.AudioContext) return
+    // Crie e retome o contexto no próprio gesto, sem aguardar a rede.
+    this.initManifest()
+    const AudioCtx = window.AudioContext || window.webkitAudioContext
+    if (!AudioCtx) return
     if (!this.ctx) {
-      const c = (this.ctx = new AudioContext())
+      const c = (this.ctx = new AudioCtx())
       this.master = c.createGain()
       this.master.connect(c.destination)
       this.filter = c.createBiquadFilter()
@@ -59,12 +74,14 @@ export class AudioEngine {
       this.filter.connect(this.master)
       this.setVolume(this.volume)
       this.setDoorClosed(this.closed)
+      this.bed = c.createGain()
+      this.bed.connect(this.filter)
       this.drones = [43, 43.53, 64.65, 86.4].map((f) => {
         const o = c.createOscillator(),
           g = c.createGain()
         o.frequency.value = f
         g.gain.value = 0.065
-        o.connect(g).connect(this.filter)
+        o.connect(g).connect(this.bed)
         o.start()
         return o
       })
@@ -79,6 +96,7 @@ export class AudioEngine {
       this.sync()
     }
     await this.resume()
+    return this.ready
   }
   setScene(key, day = 1) {
     if (this.scene === key && this.day === day) return
@@ -89,7 +107,7 @@ export class AudioEngine {
   setDoorClosed(closed) {
     this.closed = closed
     this.filter?.frequency.setTargetAtTime(
-      closed ? 590 : 16000,
+      closed ? 680 : 18000,
       this.ctx.currentTime,
       0.08
     )
@@ -224,12 +242,22 @@ export class AudioEngine {
       }
     }
     if (!this.ctx) return
-    const tracks = (groups[this.scene] || [])
-      .map((n) => this.files[n])
-      .filter(Boolean)
-    const file = video ? null : tracks[(this.day - 1) % tracks.length]
+    const ids = groups[this.scene] || []
+    const nightIndex = Math.min(3, Math.max(0, Math.floor((this.day - 1) / 2)))
+    const order = this.scene === 'night' ? [ids[nightIndex], ...ids] : ids
+    const file = video ? null : order.map((id) => this.files[id]).find(Boolean)
+    this.bed.gain.setTargetAtTime(
+      video ? 0 : this.song && this.file === file && !this.song.paused ? 0 : 1,
+      this.ctx.currentTime,
+      0.08
+    )
     if (file === this.file) return
-    this.song?.pause()
+    if (this.song) {
+      this.song.onerror = this.song.onplaying = this.song.onwaiting = this.song.onended = null
+      this.song.pause()
+      this.song.removeAttribute?.('src')
+      this.song.load?.()
+    }
     this.node?.disconnect()
     if (this.url) URL.revokeObjectURL(this.url)
     this.url = null
@@ -245,7 +273,13 @@ export class AudioEngine {
         }
         this.sync()
       }
-      this.song.loop = true
+      song.onplaying = () =>
+        this.bed.gain.setTargetAtTime(0, this.ctx.currentTime, 0.12)
+      song.onwaiting = () =>
+        this.bed.gain.setTargetAtTime(1, this.ctx.currentTime, 0.2)
+      song.loop = !this.scene.startsWith('end')
+      song.onended = () =>
+        this.bed.gain.setTargetAtTime(1, this.ctx.currentTime, 0.2)
       this.song.preservesPitch = false
       this.node = this.ctx.createMediaElementSource(this.song)
       this.node.connect(this.filter)
@@ -274,7 +308,7 @@ export class AudioEngine {
     return this.ctx?.suspend()
   }
   resume() {
-    if (this.song?.paused) this.song.play().catch(() => {})
+    if (this.song?.paused && !this.song.ended) this.song.play().catch(() => {})
     this.command('playVideo')
     return this.ctx?.resume()
   }
