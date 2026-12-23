@@ -1,129 +1,439 @@
-export const tools = ["Dentes", "Mãos", "Olhos", "Axilas", "Ouvidos", "Aura"];
-export const signs = [
-  "esmalte espelhado",
-  "gengiva azul",
-  "unhas magnéticas",
-  "pele com escamas",
-  "íris dupla",
-  "pupila em espiral",
-  "sal cristalizado",
-  "manchas de cobre",
-  "eco metálico",
-  "sombra fria",
-];
-export const channel = [0, 0, 1, 1, 2, 2, 3, 3, 4, 5];
-export const odds = signs.map((_, i) => [18 - i, 55 + i * 3]);
-export function create(seed) {
-  let x = seed >>> 0;
-  const rand = () =>
-    (x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const pool = [
-    "Iara",
-    "Bento",
-    "Luz",
-    "Nilo",
-    "Eva",
-    "Rui",
-    "Zeca",
-    "Lia",
-    "Dora",
-    "Cris",
-  ];
-  const crew = Array.from({ length: 10 }, (_, i) => {
-    const name =
-      i === 0
-        ? "Maíra • faroleira"
-        : i === 3
-          ? "Otto • eletricista"
-          : pool.splice(Math.floor(rand() * pool.length), 1)[0];
-    const roll = rand(),
-      echo = i !== 0 && roll < 0.43;
-    return {
-      name,
-      roll,
-      echo,
-      signals: odds.map((pair) => 100 * rand() < pair[+echo]),
-      notes: {},
-      face: rand(),
-    };
-  });
-  return {
-    seed: seed >>> 0,
-    x,
-    crew,
+const tests = ['Eco', 'Fôlego', 'Pulso', 'Voz', 'Sombra', 'Fotografia']
+const clues = [
+  'A resposta chega antes do chamado',
+  'A respiração para entre frases',
+  'Dois pulsos no mesmo peito',
+  'A voz carrega uma segunda nota',
+  'A sombra se divide',
+  'A emulsão revela manchas frias',
+]
+const notes = [
+  'O Sol fundiu as antenas da serra. Feche as venezianas. Para chamar o resgate, duas pessoas precisam enviar um acorde por dia em cinco dias distintos. Os Visitantes saem do solo à noite e repetem nossas chamadas.',
+  'Encontramos um microfone enterrado a seis metros. Estava respirando.',
+  'Os postos do vale transmitem em pares. Um deles está vazio há anos.',
+  'Uma menina no canal quatro canta com a voz do irmão desaparecido.',
+  'A terra sob a torre está oca. Desligue os alto-falantes externos.',
+  'Recebemos uma foto da equipe de busca. Há mais sombras que pessoas.',
+  'Última janela de resgate. Cruze as leituras. O eco invertido continua sendo o primeiro aviso.',
+]
+const endings = [
+  [
+    'Estabilização solar',
+    'A equipe segue os acordes até seu telhado. Pela primeira vez em uma semana, a luz atravessa o vidro sem derretê-lo. Vocês descem a rua juntos.',
+  ],
+  [
+    'Isolamento no porão',
+    'Você corta a antena e fecha a escotilha. O silêncio dura até a manhã. Na parede, anota os nomes de quem ficou lá fora.',
+  ],
+  [
+    'Casa tomada',
+    'O rádio desligado anuncia seu nome. Debaixo das tábuas, um coro ensaia sua última frase.',
+  ],
+  [
+    'Quarentena compulsória',
+    'Sem a sequência completa, a equipe sela a casa por fora. A comida chega por um tubo. Os dias passam a ser medidos por entregas.',
+  ],
+  [
+    'Julgamento da rede',
+    'Duas vozes humanas sumiram da frequência por sua decisão. Os outros postos revogam seu indicativo. A última mensagem pede que você entregue o transmissor.',
+  ],
+]
+const rooms = ['Sala', 'Cozinha', 'Corredor', 'Porão']
+const names = 'Iara Nilo Lídia Davi Zélia Bento Inês Rui Cora Ari Olívia Teo Alba Caio Elisa Ravi Dora Ivo Flora Raul Lúcia Mara'.split(
+  ' '
+)
+const jobs = [
+  'afino os sinos da escola',
+  'cuido das estufas',
+  'conserto relógios',
+  'faço pão no forno da praça',
+  'opero o elevador da mina',
+  'gravo cantos de aves',
+]
+function fresh(seed) {
+  const s = {
+    seed,
+    rng: seed,
     day: 1,
-    phase: "menu",
-    next: 0,
-    power: 3,
-    inside: [],
-    shield: false,
-    errors: 0,
+    phase: 'Manhã',
+    energy: 4,
+    people: [],
+    queue: [],
     log: [],
-  };
-}
-export function step(s, a) {
-  const end = (t) => {
-    s.phase = "ending";
-    s.result = t;
-  };
-  const p = s.crew[s.next];
-  if (s.phase === "ending") return;
-  if (s.phase === "menu" && a === "start") s.phase = "radio_broadcast";
-  else if (s.phase === "radio_broadcast" && a === "tune")
-    s.phase = "night_vigil";
-  else if (s.phase === "night_vigil" && a === "open") s.phase = "inspection";
-  else if (s.phase === "inspection") {
-    if (Number.isInteger(a) && tools[a] && s.power && !(a in p.notes)) {
-      s.power--;
-      p.notes[a] =
-        signs.filter((_, i) => channel[i] === a && p.signals[i]).join(", ") ||
-        "normal";
-    } else if (["yes", "no", "cut"].includes(a)) {
-      if (a === "yes") {
-        s.inside.push(s.next);
-        if (s.next === 3) s.shield = true;
-      }
-      if (a === "cut" && !p.echo) s.errors++;
-      s.next++;
-      s.phase = "night_vigil";
-      if (s.errors >= 2)
-        end(
-          "Interdição. A corregedoria encontrou dois inocentes nas celas de isolamento.",
-        );
-      else if (s.next % 2 === 0) {
-        const echoes = s.inside.filter((i) => s.crew[i].echo).length;
-        if (echoes >= 2 && !s.shield)
-          end("Maré de vozes. Dois ecos copiaram o código da comporta.");
-        else if (s.day === 5)
-          end(
-            s.inside.length - echoes >= 4
-              ? "Travessia. Quatro mãos no guincho e a balsa deixa o cais."
-              : "À deriva. Faltou gente para levantar a âncora.",
-          );
-        else {
-          s.day++;
-          s.power = 3;
-          s.shield = false;
-          s.phase = s.day === 4 ? "relay" : "radio_broadcast";
-        }
-      }
-    } else return;
-  } else if (s.phase === "relay" && a === "join")
-    end(
-      "Coro submarino. Você conecta o transmissor e passa a cantar com as boias.",
-    );
-  else if (s.phase === "relay" && a === "stay") s.phase = "radio_broadcast";
-  else return;
-  s.log.push(a);
-}
-export function restore({ seed, log }) {
-  if (!Number.isInteger(seed) || !Array.isArray(log) || log.length > 80)
-    throw Error();
-  const s = create(seed);
-  for (const a of log) {
-    const n = s.log.length;
-    step(s, a);
-    if (n === s.log.length) throw Error();
+    moves: [],
+    signal: 0,
+    shield: false,
+    stock: 2,
+    errors: 0,
+    food: 2,
+    cat: false,
   }
-  return s;
+  function random() {
+    s.rng = (Math.imul(s.rng, 1664525) + 1013904223) >>> 0
+    return s.rng / 4294967296
+  }
+  for (let i = 0; i < 22; i++) {
+    const v = i > 1 && random() < 0.38,
+      job = Math.floor(random() * 6),
+      signals = tests.map(() => random() < (v ? 0.75 : 0.13))
+    s.people.push({
+      id: i,
+      name: names[i],
+      job,
+      v,
+      signals,
+      room: rooms[i % 4],
+      status: i ? 'ausente' : 'abrigado',
+      seen: [],
+      face: Math.floor(random() * 65536),
+    })
+  }
+  return s
+}
+const home = (s) => s.people.filter((p) => p.status === 'abrigado')
+const visitor = (s) => s.people[s.queue[0]]
+function prepare(s) {
+  s.phase = 'Noite'
+  s.talk = null
+  const start = 1 + 3 * (s.day - 1)
+  s.queue = [start, start + 1]
+  if ((s.people[start].face & 1) === 1) s.queue.push(start + 2)
+}
+function act(s, key, n) {
+  const p = s.people[n],
+    inside = home(s),
+    q = visitor(s)
+  function finish(i) {
+    s.end = i
+    s.phase = 'Final'
+  }
+  function spend() {
+    if (!s.energy) throw Error('Energia insuficiente')
+    s.energy--
+  }
+  function log(t) {
+    s.log.unshift('Dia ' + s.day + ' · ' + t)
+  }
+  function check(ok) {
+    if (!ok) throw Error('Ação inválida')
+  }
+  if (s.moves.length >= 20000) throw Error('Limite do registro atingido')
+  if (s.phase === 'Manhã' && key === 'start') {
+    s.phase = 'Dia'
+    s.choice = null
+  } else if (s.phase === 'Dia') {
+    if (key === 'pick' && inside.includes(p)) {
+      s.choice = n
+      s.test = null
+    } else if (key === 'tune' && s.signal < 5 && s.tuned !== s.day) {
+      if (inside.length < 2)
+        throw Error('São necessárias duas pessoas para transmitir.')
+      spend()
+      s.signal++
+      s.tuned = s.day
+      log('Acorde enviado à rede.')
+    } else if (key === 'feed' && s.cat && s.food && !s.shield) {
+      s.food--
+      s.shield = true
+      log('O gato vigia o piso.')
+    } else if (key === 'save' && s.stock) {
+      s.stock--
+      log('Kombucha consumida. Registro manual.')
+    } else if (key === 'door') prepare(s)
+    else {
+      const a = s.people[s.choice]
+      check(inside.includes(a))
+      if (key === 'test' && Number.isInteger(n) && tests[n]) {
+        if (!a.seen.includes(n)) {
+          spend()
+          a.seen.push(n)
+        }
+        s.test = n
+      } else if (['keep', 'out', 'kill'].includes(key)) {
+        if (key !== 'keep') a.status = key === 'out' ? 'expulso' : 'eliminado'
+        log(
+          a.name +
+            ' · ' +
+            (key === 'kill'
+              ? a.v
+                ? 'Espasmos. A transmissão cessou.'
+                : 'Três sacos mortuários. Era uma pessoa inocente.'
+              : a.status)
+        )
+        if (key === 'kill' && !a.v && ++s.errors >= 2) finish(4)
+        s.choice = null
+      } else throw Error('Decisão inválida')
+    }
+  } else if (s.phase === 'Noite' && q) {
+    if (key === 'ask' && [0, 1].includes(n)) s.talk = n
+    else {
+      check(s.talk !== null && ['yes', 'no'].includes(key))
+      q.status = key === 'yes' ? 'abrigado' : 'recusado'
+      if (q.id === 1 && key === 'yes') s.cat = true
+      log(q.name + ' · ' + q.status)
+      s.queue.shift()
+      s.talk = null
+      if (!s.queue.length) {
+        s.phase = 'Madrugada'
+        const group = home(s),
+          bad = group.filter((a) => a.v),
+          good = group.filter((a) => !a.v)
+        s.news = 'Os cabos resistiram até a manhã.'
+        if (bad.length >= 2 && good.length && !s.shield) {
+          const victim = good.pop()
+          victim.status = 'morto'
+          s.news = victim.name + ' caiu quando o piso se abriu.'
+        } else if (s.shield)
+          s.news = 'O gato riscou o assoalho. Nada atravessou.'
+        s.shield = false
+        log(s.news)
+        s.result =
+          bad.length > good.length
+            ? 2
+            : s.day < 7
+            ? null
+            : !good.length
+            ? 1
+            : s.signal >= 5
+            ? 0
+            : 3
+      }
+    }
+  } else if (s.phase === 'Madrugada' && key === 'next') {
+    if (s.result !== null) finish(s.result)
+    else {
+      s.day++
+      s.phase = 'Manhã'
+      s.energy = 3 + (s.day % 2)
+    }
+  } else throw Error('Fase inválida')
+  s.moves.push([key, n ?? null])
+}
+function restore(raw) {
+  const { seed, moves } = JSON.parse(raw)
+  if (
+    !Number.isInteger(seed) ||
+    seed < 0 ||
+    seed > 4294967295 ||
+    !Array.isArray(moves) ||
+    moves.length > 20000
+  )
+    throw Error()
+  const s = fresh(seed)
+  for (const [k, n] of moves) {
+    if (typeof k !== 'string' || (n !== null && !Number.isInteger(n)))
+      throw Error()
+    act(s, k, n)
+  }
+  return s
+}
+
+export { tests, clues, notes, endings, rooms, jobs, home, visitor }
+
+const calls = [
+  'Os sinos tocaram debaixo da escola. Trouxe o último badalo.',
+  'As flores viraram para baixo. Guardei as sementes no forro.',
+  'Todos os relógios pararam. Só o meu continua andando para trás.',
+  'A massa cresceu com o forno apagado. Eu trouxe farinha.',
+  'O elevador subiu vazio. Alguém tinha apertado o botão do fundo.',
+  'Minha fita gravou um pássaro que desapareceu no primeiro dia.',
+]
+const memories = [
+  'A corda arrancou a pele da minha mão quando o sino caiu.',
+  'Enterrei as mudas na sombra e vim pelo muro da horta.',
+  'A mola do relógio cortou meu polegar. Ainda dói.',
+  'Dormi no saco de farinha. Sacuda meu casaco se quiser ver.',
+  'Saí pelo cabo de aço. O último degrau cedeu.',
+  'Tentei soltar as aves. Nenhuma quis sair.',
+]
+const broadcasts = [
+  'A sirene falhou na segunda nota.',
+  'Um pedido de socorro no meio da previsão do tempo.',
+  'O barulho de uma pá raspando numa pedra.',
+  'O hino do vale tocado numa flauta de barro.',
+  'Uma criança contando janelas.',
+  'O apito das seis. Fazia anos que eu não ouvia.',
+]
+const relays = {
+  4: [
+    'pale',
+    'Trouxe a bobina da antena. Quando passo perto de um espelho, ela capta a voz de quem está atrás de mim.',
+    'O que o espelho disse?',
+    'Uma rua inteira pediu para entrar. Não virei para olhar.',
+  ],
+  7: [
+    'agents',
+    'Trabalho no arquivo da estação. Aqui estão as fitas de cada casa que deixou de responder.',
+    'Pode tocar a última fita?',
+    'É só ruído. Se ouvir com atenção, parece chuva num telhado de zinco.',
+  ],
+  10: [
+    'cult',
+    'O coral da escola aprendeu a sustentar uma nota durante o dia todo. Na saída, contei uma voz a mais.',
+    'Como calar essa nota?',
+    'Cante outra meio tom abaixo. A interferência confunde o solo.',
+  ],
+  13: [
+    'pale',
+    'A sombra da torre chegou até a minha janela. Moro do outro lado da serra.',
+    'A torre ainda está lá?',
+    'Só a sombra. Os cabos estão pendurados no ar.',
+  ],
+  16: [
+    'guard',
+    'Passei a noite vigiando os repetidores. Um deles liga sempre que alguém adormece.',
+    'Quem está transmitindo?',
+    'O último operador. Enterramos o gravador com ele.',
+  ],
+  19: [
+    'agents',
+    'Sou a última pessoa do arquivo. Os diários de amanhã já estão escritos.',
+    'Como termina o meu?',
+    'Há uma página em branco. Ela ainda está quente.',
+  ],
+}
+export const doorScene = (p) => relays[p?.id]?.[0] ?? 'night'
+export function dialogue(p) {
+  const intro =
+    p.id === 1
+      ? 'Sou Nilo, do andar de cima. Meu gato ouviu o piso cantar. Posso entrar com ele?'
+      : 'Eu ' + jobs[p.job] + '. ' + calls[p.job]
+  const questions = ['Como você escapou?', 'O que ouviu no rádio?']
+  const replies = [
+    p.id === 1
+      ? 'Segui o gato pela escada. Com ração ele vigia as tábuas a noite toda.'
+      : p.signals[1]
+      ? 'Não sei. Corri até perder o ar. Agora a rua toda parece respirar comigo.'
+      : memories[p.job],
+    p.signals[0]
+      ? 'Ouvi você fazer essa pergunta. Uns minutos antes de chegar aqui.'
+      : broadcasts[p.face % broadcasts.length],
+  ]
+  const relay = relays[p.id]
+  if (relay) {
+    questions[0] = relay[2]
+    replies[0] =
+      relay[3] +
+      (p.signals[1]
+        ? ' [O peito não se move durante a fala.]'
+        : ' [Respira fundo.]')
+  }
+  return { intro: relay?.[1] ?? intro, questions, replies }
+}
+const excuses = [
+  'O retorno do seu rádio está atrasado. Já tentou desligar?',
+  'Tenho medo de puxar o ar. Ainda sinto a fumaça.',
+  'É o medo. Encoste a mão, vai sentir os dois.',
+  'Gritei a tarde inteira. Minha garganta está em carne viva.',
+  'Olhe a janela. O vidro rachou no meio.',
+  'O filme pegou calor. Tente outro rolo.',
+]
+const ordinary = [
+  'Esperei o sinal. Posso falar agora?',
+  'O ar aqui dentro é melhor.',
+  'Está mais lento agora. Obrigado.',
+  'Quer que eu repita a nota?',
+  'Posso baixar os braços?',
+  'Posso guardar essa foto?',
+]
+export function reading(p, i) {
+  return (p.signals[i] ? excuses : ordinary)[i]
+}
+
+function serialize(s) {
+  return JSON.stringify({ version: 1, seed: s.seed, moves: s.moves })
+}
+
+export class GameEngine {
+  state = null
+  storageError = false
+
+  newGame(seed = crypto.getRandomValues(new Uint32Array(1))[0]) {
+    this.state = fresh(Number(seed) >>> 0)
+    this.persist()
+    return this.state
+  }
+  getState() {
+    return this.state
+  }
+  persist() {
+    try {
+      localStorage.setItem('vigilia.auto', serialize(this.state))
+      this.storageError = false
+    } catch {
+      this.storageError = true
+    }
+  }
+  loadSave(manual = false) {
+    try {
+      this.state = restore(
+        localStorage.getItem(manual ? 'vigilia.manual' : 'vigilia.auto')
+      )
+      return true
+    } catch {
+      return false
+    }
+  }
+  act(key, n) {
+    if (key === 'save') return this.saveWithKombucha()
+    if (n != null && !Number.isInteger(n)) throw Error('Índice inválido')
+    act(this.state, key, n)
+    this.persist()
+    return this.state
+  }
+  saveWithKombucha() {
+    const copy = structuredClone(this.state)
+    act(copy, 'save')
+    localStorage.setItem('vigilia.manual', serialize(copy))
+    this.state = copy
+    this.persist()
+    return copy
+  }
+  inspectResident(residentId, toolId) {
+    const i = typeof toolId === 'string' ? tests.indexOf(toolId) : toolId
+    if (!tests[i] || !Number.isInteger(i)) throw Error('Exame inválido')
+    if (this.state.choice !== residentId) this.act('pick', residentId)
+    return this.act('test', i)
+  }
+  decideResident(residentId, action) {
+    if (this.state.choice !== residentId) this.act('pick', residentId)
+    return this.act({ expel: 'out', eliminate: 'kill' }[action] ?? action)
+  }
+  advanceToNight() {
+    return this.act('door')
+  }
+  chooseDoorDialogue(optionIndex) {
+    return this.act('ask', optionIndex)
+  }
+  decideDoor(action) {
+    return this.act({ open: 'yes', refuse: 'no' }[action] ?? action)
+  }
+  resolveDawn() {
+    return this.act('next')
+  }
+  exportForensicJSON() {
+    if (!this.state) throw Error('Inicie uma partida')
+    const s = this.state
+    return JSON.stringify(
+      {
+        ...JSON.parse(serialize(s)),
+        phase: s.phase,
+        day: s.day,
+        log: s.log,
+        report:
+          s.phase === 'Final'
+            ? s.people.filter((p) => p.status !== 'ausente')
+            : undefined,
+      },
+      null,
+      2
+    )
+  }
+  importForensicJSON(payload) {
+    this.state = restore(
+      typeof payload === 'string' ? payload : JSON.stringify(payload)
+    )
+    this.persist()
+    return this.state
+  }
 }

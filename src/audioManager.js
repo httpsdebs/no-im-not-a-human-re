@@ -1,195 +1,230 @@
-export const SOUNDTRACK_TRACKS = {
-  menu: "",
-  night_vigil: "",
-  inspection: "",
-  radio_broadcast: "",
-  ending: "",
-};
-const local = {},
-  video = document.querySelector("#video");
-let ctx,
-  filter,
-  bed,
-  source,
-  scene = "menu",
-  enabled = false,
-  player,
-  version = 0,
-  stress = 0;
-function tone(freq, level, length, delay = 0) {
-  const osc = ctx.createOscillator(),
-    gain = ctx.createGain(),
-    now = ctx.currentTime + delay;
-  osc.frequency.value = freq;
-  gain.gain.setValueAtTime(level, now);
-  osc.connect(gain).connect(bed);
-  osc.start(now);
-  if (length) {
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + length);
-    osc.stop(now + length);
-  }
+const groups = {
+  menu: [2, 3],
+  day: [4, 16],
+  night: [7, 11, 21, 26],
+  kill: [6],
+  pale: [5],
+  agents: [9],
+  cult: [19],
+  guard: [20],
+  end0: [8, 27],
+  end1: [10],
+  end2: [12, 28],
+  end3: [23],
+  end4: [29],
+  credits: [32],
 }
-function init() {
-  ctx = new AudioContext();
-  filter = ctx.createBiquadFilter();
-  filter.type = "lowpass";
-  filter.connect(ctx.destination);
-  bed = ctx.createGain();
-  bed.connect(filter);
-  tone(48, 0.08);
-  tone(49, 0.055);
-  const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-  noise
-    .getChannelData(0)
-    .forEach((_, i, data) => (data[i] = (Math.random() - 0.5) * 0.035));
-  const hiss = ctx.createBufferSource();
-  hiss.buffer = noise;
-  hiss.loop = true;
-  hiss.connect(bed);
-  hiss.start();
-  setInterval(() => {
-    if (ctx.state === "running") {
-      tone(72, 0.12, 0.19);
-      tone(64, 0.07, 0.16, 0.22);
+export class AudioEngine {
+  constructor() {
+    this.files = {}
+    this.videos = new Map()
+    this.volume = 0.5
+    this.muted = false
+    this.scene = 'menu'
+    this.day = 1
+    this.paranoia = 0
+  }
+  async unlock() {
+    if (!window.AudioContext) return
+    if (!this.ctx) {
+      const c = (this.ctx = new AudioContext())
+      this.master = c.createGain()
+      this.master.connect(c.destination)
+      this.filter = c.createBiquadFilter()
+      this.filter.type = 'lowpass'
+      this.filter.connect(this.master)
+      this.setVolume(this.volume)
+      this.setDoorClosed(this.closed)
+      this.drones = [43, 43.53, 64.65, 86.4].map((f) => {
+        const o = c.createOscillator(),
+          g = c.createGain()
+        o.frequency.value = f
+        g.gain.value = 0.065
+        o.connect(g).connect(this.filter)
+        o.start()
+        return o
+      })
+      this.timer = setInterval(() => {
+        if (
+          !document.hidden &&
+          ['night', 'guard', 'pale', 'cult', 'agents'].includes(this.scene)
+        )
+          this.playSfx('pulse')
+      }, 1450)
+      this.setParanoia(this.paranoia)
+      this.sync()
     }
-  }, 1250);
-}
-let api;
-function youtube() {
-  return (api ??= new Promise((resolve, reject) => {
-    window.onYouTubeIframeAPIReady = resolve;
-    const js = document.createElement("script");
-    js.src = "https://www.youtube.com/iframe_api";
-    js.onerror = reject;
-    document.head.append(js);
-  }));
-}
-function fade(p, up) {
-  let i = 0;
-  const timer = setInterval(() => {
-    if (!p.setVolume) {
-      clearInterval(timer);
-      return;
+    await this.resume()
+  }
+  setScene(key, day = 1) {
+    if (this.scene === key && this.day === day) return
+    this.scene = key
+    this.day = day
+    this.sync()
+  }
+  setDoorClosed(closed) {
+    this.closed = closed
+    this.filter?.frequency.setTargetAtTime(
+      closed ? 590 : 16000,
+      this.ctx.currentTime,
+      0.08
+    )
+  }
+  setParanoia(level) {
+    this.paranoia = Math.max(0, Math.min(1, Number(level) || 0))
+    this.drones?.forEach((o, i) =>
+      o.detune.setTargetAtTime(
+        this.paranoia * (i % 2 ? -23 : 19),
+        this.ctx.currentTime,
+        0.25
+      )
+    )
+    if (this.song) this.song.playbackRate = 2 ** ((-this.paranoia * 24) / 1200)
+  }
+  playSfx(name) {
+    const c = this.ctx
+    if (!c) return
+    const [freq, duration, vol, times] = {
+      knock: [158, 0.19, 0.85, [0, 0.21, 0.6]],
+      static: [0, 0.72, 0.16, [0]],
+      flash: [0, 0.21, 0.34, [0]],
+      pulse: [73, 0.22, 0.45, [0, 0.22]],
+      click: [790, 0.045, 0.18, [0]],
+    }[name] || [250, 0.09, 0.27, [0]]
+    for (const offset of times) {
+      const t = c.currentTime + offset,
+        amp = c.createGain()
+      let source
+      if (freq) {
+        source = c.createOscillator()
+        source.frequency.setValueAtTime(freq, t)
+        source.frequency.exponentialRampToValueAtTime(freq * 0.34, t + duration)
+      } else {
+        source = c.createBufferSource()
+        source.buffer = c.createBuffer(
+          1,
+          Math.ceil(duration * c.sampleRate),
+          c.sampleRate
+        )
+        const data = source.buffer.getChannelData(0)
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+      }
+      amp.gain.setValueAtTime(0.001, t)
+      amp.gain.linearRampToValueAtTime(vol, t + 0.004)
+      amp.gain.exponentialRampToValueAtTime(0.0001, t + duration)
+      source.connect(amp).connect(this.master)
+      source.start(t)
+      source.stop(t + duration)
     }
-    p.setVolume(up ? ++i * 4 : 40 - ++i * 4);
-    if (i === 10) {
-      clearInterval(timer);
-      if (!up) p.destroy();
+  }
+  loadLocalFolder(list) {
+    this.files = {}
+    for (const f of list) {
+      const id = Number(f.name.match(/^(\d{2})(?!\d)/)?.[1])
+      if (
+        id >= 2 &&
+        id <= 34 &&
+        (/\.(mp3|ogg|wav|flac|aac|m4a|opus)$/i.test(f.name) ||
+          f.type.startsWith('audio/'))
+      )
+        this.files[id] = f
     }
-  }, 60);
+    this.sync()
+    return Object.fromEntries(
+      Object.entries(groups).map(([k, ids]) => [
+        k,
+        ids.map((n) => this.files[n]?.name).filter(Boolean),
+      ])
+    )
+  }
+  setYoutubeTrack(key, input) {
+    const value = input.trim()
+    if (!value) this.videos.delete(key)
+    else {
+      const id = value.match(
+        /^(?:https?:\/\/(?:(?:www\.|m\.)?youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|embed\/)|youtu\.be\/))?([\w-]{11})(?:[?&#].*)?$/
+      )?.[1]
+      if (!id) return false
+      this.videos.set(key, id)
+    }
+    this.sync()
+    return true
+  }
+  command(func, ...args) {
+    this.frame?.contentWindow?.postMessage(
+      JSON.stringify({ event: 'command', func, args }),
+      'https://www.youtube-nocookie.com'
+    )
+  }
+  sync() {
+    const video = this.videos.get(this.scene),
+      host = document.getElementById('video')
+    if (this.frame?.dataset.id !== video) {
+      this.frame?.remove()
+      this.frame = null
+      if (video && host) {
+        const f = (this.frame = document.createElement('iframe'))
+        f.dataset.id = video
+        f.title = 'Trilha externa'
+        f.width = '100%'
+        f.height = '220'
+        f.allow = 'autoplay; encrypted-media'
+        f.src =
+          'https://www.youtube-nocookie.com/embed/' +
+          video +
+          '?enablejsapi=1&autoplay=1&loop=1&playlist=' +
+          video +
+          '&mute=' +
+          (this.muted ? 1 : 0)
+        f.onload = () => this.setVolume(this.volume)
+        host.replaceChildren(f)
+      }
+    }
+    if (!this.ctx) return
+    const tracks = (groups[this.scene] || [])
+      .map((n) => this.files[n])
+      .filter(Boolean)
+    const file = video ? null : tracks[(this.day - 1) % tracks.length]
+    if (file === this.file) return
+    this.song?.pause()
+    this.node?.disconnect()
+    if (this.url) URL.revokeObjectURL(this.url)
+    this.song = null
+    this.file = file
+    if (file) {
+      this.url = URL.createObjectURL(file)
+      this.song = new Audio(this.url)
+      this.song.loop = true
+      this.song.preservesPitch = false
+      this.node = this.ctx.createMediaElementSource(this.song)
+      this.node.connect(this.filter)
+      this.setParanoia(this.paranoia)
+      this.song.play().catch(() => {})
+    }
+  }
+  setVolume(v) {
+    this.volume = Math.min(1, Math.max(0, Number(v)))
+    this.master?.gain.setTargetAtTime(
+      this.muted ? 0 : this.volume,
+      this.ctx.currentTime,
+      0.02
+    )
+    this.command('setVolume', Math.round(this.volume * 100))
+    this.command(this.muted ? 'mute' : 'unMute')
+  }
+  toggleMute() {
+    this.muted = !this.muted
+    this.setVolume(this.volume)
+    return this.muted
+  }
+  pause() {
+    this.song?.pause()
+    this.command('pauseVideo')
+    return this.ctx?.suspend()
+  }
+  resume() {
+    if (this.song?.paused) this.song.play().catch(() => {})
+    this.command('playVideo')
+    return this.ctx?.resume()
+  }
 }
-async function play() {
-  if (!ctx) return;
-  const token = ++version,
-    now = ctx.currentTime;
-  if (player) {
-    fade(player, false);
-    player = null;
-  }
-  if (source) {
-    source.volume.gain.setTargetAtTime(0, now, 0.1);
-    source.stop(now + 0.6);
-    source = null;
-  }
-  bed.gain.setTargetAtTime(1, now, 0.1);
-  if (!enabled) return;
-  if (local[scene]) {
-    source = ctx.createBufferSource();
-    source.buffer = local[scene];
-    source.loop = true;
-    source.volume = ctx.createGain();
-    source.volume.gain.value = 0;
-    source.volume.gain.linearRampToValueAtTime(0.45, now + 0.6);
-    source.detune.value = -stress * 6;
-    source.connect(source.volume).connect(filter);
-    source.start();
-    return;
-  }
-  const id = SOUNDTRACK_TRACKS[scene];
-  if (!id || !navigator.onLine) return;
-  try {
-    await youtube();
-    if (token !== version) return;
-    const div = document.createElement("div");
-    video.append(div);
-    player = new YT.Player(div, {
-      width: 320,
-      height: 210,
-      videoId: id,
-      playerVars: { loop: 1, playlist: id },
-      events: {
-        onReady: ({ target }) => {
-          if (token === version && !document.hidden) {
-            target.setVolume(0);
-            target.playVideo();
-          }
-        },
-        onStateChange: ({ data, target }) => {
-          if (token !== version) return;
-          bed.gain.setTargetAtTime(
-            data === 1 ? 0.02 : 1,
-            ctx.currentTime,
-            0.18,
-          );
-          if (data === 1) fade(target, true);
-        },
-        onError: () => {
-          if (token === version) bed.gain.value = 1;
-        },
-      },
-    });
-  } catch {
-    bed.gain.value = 1;
-  }
-}
-export function update(next, pressure) {
-  stress = pressure;
-  const changed = scene !== next;
-  scene = next;
-  if (!ctx) return;
-  filter.frequency.setTargetAtTime(
-    next === "inspection" ? 6000 : 480,
-    ctx.currentTime,
-    0.1,
-  );
-  if (source) source.detune.value = -pressure * 6;
-  if (changed) play();
-  if (changed && scene === "night_vigil") {
-    tone(120, 0.32, 0.14);
-    tone(96, 0.3, 0.17, 0.3);
-  }
-}
-export function toggle(force) {
-  if (!ctx) init();
-  enabled = force === true || !enabled;
-  if (enabled) {
-    ctx.resume();
-    update(scene, stress);
-    play();
-  } else {
-    ctx.suspend();
-    player?.pauseVideo?.();
-  }
-}
-export async function assign(key, value) {
-  toggle(true);
-  if (typeof value === "string") {
-    const id = value
-      .trim()
-      .match(/(?:^|v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})(?:$|[?&#])/);
-    if (!id && value.trim()) throw Error();
-    SOUNDTRACK_TRACKS[key] = id?.[1] || "";
-    delete local[key];
-  } else local[key] = await ctx.decodeAudioData(await value.arrayBuffer());
-  play();
-}
-document.addEventListener("visibilitychange", () => {
-  if (!enabled) return;
-  if (document.hidden) {
-    ctx.suspend();
-    player?.pauseVideo?.();
-  } else {
-    ctx.resume();
-    player?.playVideo?.();
-  }
-});

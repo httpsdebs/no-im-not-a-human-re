@@ -1,67 +1,93 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Posto 9 — Baía do Sal</title>
-    <link rel="stylesheet" href="styles.css">
-  </head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#151612" />
+  <title>Vigília Solar</title>
+  <link rel="stylesheet" href="styles.css" />
   <body>
     <header>
-      <b>▥ POSTO 9</b><span>BAÍA DO SAL / RJ</span
-      ><button type="button" id="sound">Áudio</button>
+      <button data-key="menu">Vigília Solar</button><span id="meter"></span
+      ><button data-key="audio">Áudio / Trilha</button>
     </header>
     <main>
-      <section>
-        <div class="line">
-          <span>CAM 09 / CAIS</span><strong>● AO VIVO</strong>
+      <figure>
+        <div id="frame">
+          <canvas id="screen" width="640" height="640"></canvas>
         </div>
-        <button type="button" id="photo" aria-label="Virar fotografia">
-          <canvas width="520" height="520"></canvas><span id="back"></span>
-        </button>
-        <div class="line"><span id="tag"></span><span>VIRAR FOTO ↻</span></div>
-      </section>
-      <article aria-live="polite">
-        <small id="status"></small>
-        <h1>Última balsa</h1>
-        <p id="story"></p>
-        <div id="actions"></div>
-        <p id="notes"></p>
-        <div id="crew"></div>
-      </article>
+        <figcaption>
+          <span id="caption"></span><span id="dial">87.5 MHz</span>
+        </figcaption>
+      </figure>
+      <section aria-live="polite" id="panel"></section>
     </main>
     <footer>
-      <button type="button" id="inspect">[ INSPETOR DE ESTADOS ]</button>
-      Deborah Silvério
+      <span>Deborah Silvério</span
+      ><button id="inspectFooter" data-key="inspect">
+        Inspetor de estados
+      </button>
     </footer>
-    <dialog aria-label="Registro forense" id="lab">
-      <button type="button" class="close">Fechar</button>
-      <h2>Registro forense</h2>
+    <dialog id="inspector"
+      ><button data-key="close">Fechar</button>
+      <h2>Inspetor de estados</h2>
+      <div id="stats"></div>
       <label
-        >Seed <input id="seed" type="number" min="0" max="4294967295"></label
-      ><button type="button" id="reset">Reiniciar</button
-      ><button type="button" id="save">Exportar JSON</button
-      ><label>Ler save <input id="load" type="file" accept=".json"></label>
-      <pre></pre>
-    </dialog>
-    <dialog aria-label="Áudio" id="audio">
-      <button type="button" class="close">Fechar</button>
-      <h2>Carregar faixas locais</h2>
-      <button type="button" id="mute">Ativar / silenciar</button
-      ><select aria-label="Cena"></select
-      ><label id="drop"
-        >Solte uma faixa aqui<input
+        >Semente para nova partida<input
+          id="seed"
+          type="number"
+          min="0"
+          max="4294967295"
+          step="1"
+          required
+      /></label>
+      <button data-key="seed">Começar com esta semente</button>
+      <hr />
+      <button data-key="export">Exportar JSON</button
+      ><button data-key="manual">Restaurar registro manual</button>
+      <label
+        >Importar partida JSON<input
           type="file"
-          id="file"
-          accept=".ogg,.wav,.mp3"></label
-      ><input type="text"
-        aria-label="Vídeo"
-        id="url"
-        placeholder="Link ou ID do YouTube"
-><button type="button" id="apply">Associar à cena</button>
-      <p id="info"></p>
-    </dialog>
-    <aside id="video"></aside>
+          id="import"
+          accept=".json,application/json"
+      /></label>
+      <output></output
+    ></dialog>
+    <dialog id="sound"
+      ><button data-key="close">Fechar</button>
+      <h2>Áudio / Trilha</h2>
+      <label
+        >Volume<input
+          type="range"
+          id="volume"
+          min="0"
+          max="100"
+          value="60" /></label
+      ><button data-key="mute">Silenciar</button>
+      <label
+        >Pasta de áudio local<input
+          id="folder"
+          type="file"
+          webkitdirectory
+          multiple
+          accept="audio/*"
+      /></label>
+      <label
+        >Faixas avulsas<input id="files" type="file" multiple accept="audio/*"
+      /></label>
+      <div id="tracks">
+        Ambiência sintetizada. Use arquivos numerados de 02 a 34.
+      </div>
+      <label>Cena<select id="scene"></select></label>
+      <label
+        >Link ou ID de vídeo opcional<input
+          id="link"
+          placeholder="Cole o endereço"
+      /></label>
+      <button data-key="preview">Ouvir cena</button
+      ><button data-key="video">Vincular vídeo</button
+      ><button data-key="remove">Remover vínculo</button> <output></output>
+      <div id="video"></div
+    ></dialog>
     <script type="module" src="src/main.js"></script>
   </body>
 </html>

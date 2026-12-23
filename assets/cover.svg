@@ -1,4 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500">
-<defs><pattern id="sea" width="60" height="14" patternUnits="userSpaceOnUse"><path d="M0 7Q15 0 30 7T60 7" fill="none" stroke="#95b69e" stroke-width="3"/></pattern></defs>
-<rect width="1200" height="500" fill="#0a1412"/><circle cx="942" cy="245" r="193" fill="#ffa959"/><path d="M750 414L900 230H982L1120 414M920 250V185H965V250M940 190V94" stroke="#0a1412" stroke-width="12" fill="#0a1412"/><path d="M890 230L942 176L994 230Z" fill="#0a1412"/><path d="M930 209H954V226H930Z" fill="#ff6449"/>
-<rect y="350" width="1200" height="150" fill="url(#sea)"/><text x="55" y="250" fill="#f2e7ce" font-family="sans-serif" font-weight="900" font-size="147">POSTO 9</text><text x="65" y="100" font-family="monospace" font-size="27" fill="#ffa959">BAÍA DO SAL   /   ÚLTIMA BALSA</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-label="Vigília Solar. Uma torre de rádio diante do sol.">
+<defs><pattern id="lines" width="5" height="5" patternUnits="userSpaceOnUse"><path stroke="#151612" opacity=".35" d="M0 1H5"/></pattern></defs>
+<path fill="#23241f" d="M0 0H1200V630H0z"/>
+<circle cx="888" cy="315" r="256" fill="#e99748"/>
+<path fill="#733e2a" d="M420 530L682 304 789 387 940 253 1102 378 1200 318V630H420Z"/>
+<path fill="#151612" d="M0 530L615 458 795 489 1030 373 1200 460V630H0Z"/>
+<g stroke="#151612" stroke-width="9" fill="none"><path d="M808 500L888 104 958 470M852 297L930 350 825 416 950 438M888 133V62M847 188H926M830 215H946"/><circle cx="888" cy="89" r="12"/></g>
+<path fill="url(#lines)" d="M0 0H1200V630H0z"/>
+<g font-family="Georgia,serif" font-size="156"><text x="82" y="250" fill="#e6dabe">Vigília</text><text x="82" y="386" fill="#f4ae60" font-style="italic">Solar</text></g>
+<text x="90" y="561" fill="#e6dabe" font-family="monospace" font-size="25" letter-spacing="5">SERRA DO VIDRO / 87.5 MHz</text>
+</svg>

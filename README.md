@@ -1,32 +1,29 @@
-![Posto 9, Baía do Sal](assets/cover.svg)
+![Vigília Solar](assets/cover.svg)
 
-# Posto 9 — Última balsa
+# Vigília Solar
 
-O farol apagou e a água começou a repetir os nomes de quem ficou no cais. Em cinco noites, você precisa reunir quatro pessoas para puxar a âncora. A primeira candidata é Maíra, a faroleira. Ela sempre é humana. Use os exames nela para ver como uma pista pode enganar.
+Durante o dia, a radiação mantém a Serra do Vidro trancada em casa. À noite, o solo devolve as vozes que o rádio perdeu. Você tem sete dias para reunir uma equipe e transmitir cinco acordes de resgate.
 
-Este jogo original parte de uma pergunta inspirada em *No, I'm not a Human*, da Trioskaz. Quanto se pode concluir quando cada exame custa tempo e os sinais também aparecem em pessoas saudáveis? O elenco, os cálculos e os desfechos foram escritos para este estudo independente. Não houve acesso ao código do jogo de referência.
+## Jogar
 
-## Como jogar
+Use um navegador moderno com WebGL2. Para executar localmente, rode `python3 -m http.server 8000` na raiz e abra [a página local](http://localhost:8000/).
 
-Na raiz, execute `python3 -m http.server 8000` e abra http://localhost:8000. Os módulos rodam diretamente no navegador.
+1. Ouça o boletim, entre na casa e escolha um morador. Um exame novo custa um ponto de energia. O ponto de exclamação registra uma anomalia e o visto indica leitura normal. Releituras são gratuitas.
+2. Mantenha dois moradores na casa para transmitir um acorde por dia. Reserve um ponto de energia. Iara e Nilo podem transmitir juntos a partir do segundo dia.
+3. Interrogue cada pessoa antes de abrir a porta. Compare o relato com os sinais do boletim. Alimentar o gato protege a casa por uma noite.
+4. Acompanhe o registro abaixo dos controles. Dois Visitantes podem atacar juntos. Se superarem os moradores humanos, tomam a casa. Eliminar dois inocentes encerra a partida.
+5. Ao fim da sétima noite, os acordes e a ocupação da casa determinam o destino da equipe. Abra o relatório para conferir as identidades.
 
-- Abra o olho mágico com O. Use 1 a 6 para examinar. Cada dupla divide três cargas. Clique na foto para consultar as anotações.
-- Dois ecos a bordo no fechamento da noite abrem a comporta. O fusível de Otto protege a balsa na noite em que ele entra.
-- Recusar deixa a pessoa no cais. Eliminar da fila significa isolamento. A corregedoria intervém no segundo isolamento injusto.
-- Depois da terceira noite você pode aceitar o chamado das boias. Se continuar até a quinta, a tripulação decide entre a travessia e a deriva.
+## Registros e trilha
 
-## Como conferir uma partida
+Cada decisão atualiza o salvamento automático deste navegador. Novo jogo o substitui. Consumir Kombucha guarda um registro manual independente, recuperável no inspetor. Exporte o JSON antes de trocar de dispositivo. Para repetir a campanha, use a mesma semente. A importação reproduz as decisões registradas.
 
-Abra o inspetor com I. Ele revela as identidades. Anote a seed e exporte o JSON antes de testar uma decisão diferente. Para repetir do começo, informe a seed e reinicie. Para voltar ao ponto salvo, carregue o arquivo.
+A ambiência é sintetizada no navegador. A gaveta de áudio aceita pastas e arquivos do dispositivo numerados de 02 a 34. A seleção vale durante a sessão e os arquivos ficam no dispositivo. Vincular um vídeo opcional carrega um reprodutor externo na cena correspondente e requer conexão.
 
-Em `stateMachine.js`, o gerador congruencial avança por multiplicação por 1664525 e soma de 1013904223, módulo 2³². Cada candidato, exceto Maíra, é um eco se o sorteio ficar abaixo de 0,43. Os dez sinais têm sorteios independentes condicionados à identidade. O boletim divulga dois por ciclo. A leitura de um save reconstrói a sequência a partir da seed e das ações válidas, ignorando alterações nos diagnósticos armazenados.
-
-`main.js` liga os controles à máquina. `webglDither.js` desenha os rostos com funções de distância, separa os canais e quantiza a luz com uma matriz Bayer. A aura destaca uma sombra quando o décimo sinal está presente. Sem WebGL2 a capa substitui o retrato e os laudos continuam disponíveis.
-
-## Som
-
-Após o primeiro gesto, a síntese de `audioManager.js` sustenta a cena. Na gaveta de áudio, escolha uma cena e arraste uma faixa autorizada. O navegador decodifica o áudio em memória. A porta controla o filtro e a tensão altera a afinação.
-
-Os cinco campos de `SOUNDTRACK_TRACKS` começam vazios. Ao informar um vídeo, o navegador carrega o player do YouTube. A síntese continua se a reprodução falhar. Um campo vazio restaura a síntese para aquela cena. As escolhas de áudio duram até recarregar a página.
+## Autoria
 
 Deborah Silvério · [httpsdebs](https://github.com/httpsdebs)
+
+## Testes
+
+Com Node.js 22.18 ou mais recente, execute `node tests/engine.mjs` e `node tests/interface.mjs`. O primeiro verifica as cinco rotas e os registros de partida. O segundo simula eventos do DOM sem medir a disposição visual.

@@ -1,203 +1,383 @@
-import { create, step, restore, signs, tools, odds } from "./stateMachine.js";
-import { monitor } from "./webglDither.js";
-import * as audio from "./audioManager.js";
-const $ = (q) => document.querySelector(q),
-  draw = monitor($("canvas"));
-let s = create(crypto.getRandomValues(new Uint32Array(1))[0]);
-function button(label, a, style = "") {
-  const b = document.createElement("button");
-  b.textContent = label;
-  b.className = style;
-  b.onclick = () => {
-    if (a === "start") audio.toggle(true);
-    step(s, a);
-    render(a);
-  };
-  $("#actions").append(b);
-  return b;
+import {
+  GameEngine,
+  tests,
+  clues,
+  notes,
+  endings,
+  rooms,
+  home,
+  visitor,
+  doorScene,
+  dialogue,
+  reading,
+} from './stateMachine.js'
+import { AudioEngine } from './audioManager.js'
+import { DitherRenderer } from './webglDither.js'
+
+const game = new GameEngine(),
+  audio = new AudioEngine(),
+  view = new DitherRenderer()
+const $ = (id) => document.getElementById(id)
+const btn = (key, text, n = '', disabled = false, style = '') =>
+  `<button data-key="${key}" data-n="${n}" class="${style}" ${
+    disabled ? 'disabled' : ''
+  }>${text}</button>`
+const primary = (k, t) => btn(k, t, '', false, 'primary')
+const table = (rows) =>
+  '<table>' +
+  rows
+    .map(
+      (row) => '<tr>' + row.map((x) => '<td>' + x + '</td>').join('') + '</tr>'
+    )
+    .join('') +
+  '</table>'
+const scenes = {
+  menu: 'Menu',
+  day: 'Casa',
+  night: 'Porta',
+  kill: 'Eliminação',
+  pale: 'Aparição',
+  agents: 'Agentes',
+  cult: 'Coro',
+  guard: 'Patrulha',
+  credits: 'Relatório',
 }
-function render(a) {
-  const p = s.crew[Math.min(9, s.next)],
-    photo = $("#photo");
-  photo.classList.remove("flip", "reveal");
-  void photo.offsetWidth;
-  photo.classList.add("reveal");
-  draw(p, a === 5);
-  audio.update(
-    s.phase === "relay" ? "radio_broadcast" : s.phase,
-    s.day + s.errors,
-  );
-  $("#actions").replaceChildren();
-  $("#status").textContent =
-    "CICLO 0" + s.day + " / 05     •     ENERGIA " + s.power + "/3";
-  $("#tag").textContent =
-    a === 5 ? "FOTO ESPECTRAL" : "FITA " + String(s.next + 1).padStart(2, "0");
-  let title, story;
-  switch (s.phase) {
-    case "menu":
-      title = "Última balsa";
-      story =
-        "O mar aprendeu a imitar nossas vozes. Recrute quatro humanos em cinco noites. Dois ecos a bordo abrem a comporta. Você tem três exames por noite para duas pessoas.";
-      button("Iniciar vigília →", "start", "primary");
-      break;
-    case "radio_broadcast":
-      title = "Rádio costeira";
-      story =
-        "Boletim 0" +
-        s.day +
-        " — Sinais associados aos ecos: " +
-        signs.slice(2 * s.day - 2, 2 * s.day).join(" e ") +
-        ". O sal também deixa marcas em humanos.";
-      button("Sintonizar 91,9 FM", "tune", "primary");
-      break;
-    case "night_vigil":
-      title = "Batidas no cais";
-      story = "Há alguém na eclusa. Chamada " + ((s.next % 2) + 1) + " de 2.";
-      button("Olho mágico [O]", "open", "primary");
-      break;
-    case "inspection":
-      title = p.name;
-      story =
-        [
-          "“Acendi o farol. Alguém respondeu do fundo.”",
-          "“Eu ouvi meu nome no casco.”",
-          "“Não me deixe aqui com a maré.”",
-          "“Meu fusível bloqueia os ecos por uma noite.”",
-        ][s.next] || "“A voz no rádio é a minha. Eu nunca entrei na cabine.”";
-      tools.forEach(
-        (t, i) =>
-          (button(i + 1 + " " + t, i).disabled = !s.power || i in p.notes),
-      );
-      button("Autorizar entrada", "yes", "primary");
-      button("Recusar", "no");
-      button("Eliminar da fila", "cut", "danger");
-      story += " Isolar dois inocentes encerra a missão.";
-      break;
-    case "relay":
-      title = "Canal pirata";
-      story = "O coro das boias oferece uma saída. Abandonar a balsa?";
-      button("Entrar no coro", "join");
-      button("Cortar sinal", "stay");
-      break;
-    case "ending":
-      title = "Fim da vigília";
-      story = s.result;
-      button("Outra maré", "again").onclick = () => {
-        s = create(crypto.getRandomValues(new Uint32Array(1))[0]);
-        render();
-      };
-  }
-  $("h1").textContent = title;
-  $("#story").textContent = story;
-  const notes = Object.entries(p.notes)
-    .map(([i, v]) => tools[i] + " • " + v)
-    .join(" / ");
-  $("#notes").textContent = s.phase === "inspection" ? notes : "";
-  $("#back").textContent =
-    p.name +
-    "\n" +
-    (notes || "Sem exames") +
-    "\n" +
-    (Object.values(p.notes).some((v) => v !== "normal")
-      ? "Indício inconclusivo. Confira outro canal."
-      : "Sem contradições registradas.");
-  $("#crew").replaceChildren();
-  for (const i of s.inside) {
-    const q = s.crew[i],
-      b = document.createElement("button");
-    b.textContent = q.name;
-    b.onclick = () => {
-      b.classList.toggle("flip");
-      b.replaceChildren(document.createElement("span"));
-      b.firstChild.style.display = "block";
-      b.firstChild.style.transform = b.className ? "rotateY(180deg)" : "none";
-      b.firstChild.textContent = b.className
-        ? Object.values(q.notes).join(" / ") || "Sem exames"
-        : q.name;
-    };
-    $("#crew").append(b);
-  }
-  if (s.shield) $("#crew").append("Fusível ativo");
-}
-$("#photo").onclick = () => $("#photo").classList.toggle("flip");
-$("#inspect").onclick = () => {
-  $("#seed").value = s.seed;
-  $("pre").textContent =
-    "Menu → rádio → vigília ⇄ inspeção → rádio ou fim\nApós o ciclo 3 → canal pirata → rádio ou fim\n\nSinal / humano / eco\n" +
-    signs.map((v, i) => v + "  " + odds[i].join("% / ") + "%").join("\n") +
-    "\n" +
-    JSON.stringify(s, null, 2);
-  $("#lab").showModal();
-};
-$("#reset").onclick = () => {
-  s = create(Number($("#seed").value));
-  $("#lab").close();
-  render();
-};
-$("#save").onclick = () => {
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(
-    new Blob([JSON.stringify(s)], { type: "application/json" }),
-  );
-  link.download = "posto9-" + s.seed + ".json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-};
-$("#load").onchange = (e) => {
-  const r = new FileReader();
-  r.onload = () => {
-    try {
-      s = restore(JSON.parse(r.result));
-      $("#lab").close();
-      render();
-    } catch {
-      alert("Registro inválido");
-    }
-  };
-  if (e.target.files.length) r.readAsText(e.target.files[0]);
-};
-$("#sound").onclick = () => $("#audio").showModal();
-document
-  .querySelectorAll(".close")
-  .forEach((b) => (b.onclick = () => b.parentNode.close()));
-for (const key in audio.SOUNDTRACK_TRACKS)
-  $("select").add(new Option(key, key));
-$("#mute").onclick = () => audio.toggle();
-async function bind(v) {
-  try {
-    await audio.assign($("select").value, v);
-    $("#info").textContent = "Configuração atualizada.";
-  } catch {
-    $("#info").textContent = "Confira o arquivo ou ID.";
-  }
-}
-$("#file").onchange = (e) => bind(e.target.files[0]);
-$("#drop").ondragover = (e) => e.preventDefault();
-$("#drop").ondrop = (e) => {
-  e.preventDefault();
-  bind(e.dataTransfer.files[0]);
-};
-$("#apply").onclick = () => bind($("#url").value);
-document.onkeydown = (e) => {
-  if (e.repeat || $("dialog[open]") || e.ctrlKey || e.metaKey) return;
-  if (e.key === "i") $("#inspect").click();
-  if (e.key === "o" && s.phase === "night_vigil") $("#actions button").click();
-  if (s.phase === "inspection" && /^[1-6]$/.test(e.key))
-    $("#actions").children[e.key - 1].click();
-};
-document.addEventListener("click", (e) => {
-  if (
-    e.target.closest("button") &&
-    !matchMedia("(prefers-reduced-motion: reduce)").matches
+endings.forEach(([title], i) => (scenes['end' + i] = title))
+for (const [key, title] of Object.entries(scenes))
+  $('scene').add(new Option(title, key))
+let menu = true,
+  timer
+$('sound').onclose = () => {
+  const s = game.getState()
+  audio.setScene(
+    menu
+      ? 'menu'
+      : s.phase === 'Final'
+      ? $('report').hidden
+        ? 'end' + s.end
+        : 'credits'
+      : s.phase === 'Noite'
+      ? doorScene(visitor(s))
+      : 'day',
+    s?.day || 1
   )
-    $("main").animate(
-      [
-        { translate: "0 4px" },
-        { translate: "0 -2px" },
-        { translate: "0 1px" },
-        { translate: "0 0" },
-      ],
-      260,
-    );
-});
-render();
+}
+game.loadSave()
+view.init($('screen'))
+audio.setVolume(0.6)
+function animate(el, name) {
+  el.classList.remove('reveal', 'flip', 'stamp')
+  void el.offsetWidth
+  el.classList.add(name)
+}
+function house(s) {
+  const group = home(s)
+  return rooms.map((room) => [
+    room,
+    group
+      .filter((p) => p.room === room)
+      .map((p) => (s.phase === 'Dia' ? btn('pick', p.name, p.id) : p.name))
+      .join(' ') || '—',
+  ])
+}
+function render(action = '') {
+  const s = game.getState(),
+    phase = menu ? 'Menu' : s.phase
+  $('inspectFooter').hidden = menu
+  $('inspectFooter').dataset.key = menu ? '' : 'inspect'
+  const p =
+    phase === 'Noite' ? visitor(s) : phase === 'Dia' ? s.people[s.choice] : null
+  const i = phase === 'Dia' && p ? s.test : null
+  const mode = menu
+    ? 'menu'
+    : phase === 'Noite'
+    ? 'peephole'
+    : i === 5
+    ? 'aura'
+    : i != null
+    ? 'inspect'
+    : 'house'
+  let html = '',
+    scene = menu
+      ? 'menu'
+      : phase === 'Noite'
+      ? doorScene(p)
+      : phase === 'Final'
+      ? 'end' + s.end
+      : 'day'
+  $('meter').textContent = menu
+    ? ''
+    : `Dia ${s.day}/7 · ${phase} · Energia ${s.energy} · Acordes ${s.signal}/5`
+  $('caption').textContent = menu ? 'Serra do Vidro' : p?.name || phase
+  if (menu) {
+    html =
+      '<h1>Vigília <br><em>Solar</em></h1><p>Sete noites até o resgate. Cinco acordes para guiar a equipe. E alguém do outro lado da porta que já sabe a sua voz.</p>' +
+      primary('new', 'Novo jogo') +
+      btn('continue', s ? 'Continuar · Dia ' + s.day : 'Continuar', '', !s) +
+      btn('inspect', 'Inspetor de estados')
+  } else if (phase === 'Manhã') {
+    html =
+      '<h2>Rádio de emergência</h2><blockquote>“' +
+      notes[s.day - 1] +
+      '”</blockquote><b>' +
+      clues[(s.day - 1) % 6] +
+      '.</b><p>O calor também altera exames humanos. Compare pistas antes de agir.</p>' +
+      table(house(s)) +
+      primary('start', 'Entrar na casa')
+  } else if (phase === 'Dia' && p) {
+    html =
+      '<h2>' +
+      p.name +
+      ' · ' +
+      p.room +
+      '</h2><p>Cada exame novo custa 1 de energia. Releituras são gratuitas.</p><div class="grid">' +
+      tests
+        .map((name, j) =>
+          btn(
+            'test',
+            name + (p.seen.includes(j) ? (p.signals[j] ? ' !' : ' ✓') : ''),
+            j,
+            !s.energy && !p.seen.includes(j),
+            j === i ? 'primary' : ''
+          )
+        )
+        .join('') +
+      '</div>' +
+      (i != null
+        ? '<p><b>' +
+          (p.signals[i] ? clues[i] : 'Leitura normal') +
+          '.</b></p><blockquote>“' +
+          reading(p, i) +
+          '”</blockquote>'
+        : '<p>Escolha uma leitura.</p>') +
+      '<div class="row">' +
+      btn('keep', 'Manter na casa') +
+      btn('out', 'Expulsar') +
+      btn('kill', 'Eliminar', '', false, 'danger') +
+      '</div>' +
+      btn('door', 'Encerrar o dia / Ir para a porta')
+  } else if (phase === 'Dia') {
+    html =
+      '<h2>A casa</h2><p>Selecione um morador para examinar. Para chamar o resgate, reúna dois moradores e envie cinco acordes, um por dia.</p>' +
+      table(house(s)) +
+      btn(
+        'tune',
+        s.signal >= 5
+          ? 'Frequência completa'
+          : s.tuned === s.day
+          ? 'Acorde transmitido'
+          : 'Transmitir acorde · 1 energia',
+        '',
+        !s.energy || s.tuned === s.day || home(s).length < 2 || s.signal >= 5
+      ) +
+      (s.cat
+        ? btn(
+            'feed',
+            s.shield ? 'Gato de vigia' : 'Alimentar gato · Ração ' + s.food,
+            '',
+            s.shield || !s.food
+          )
+        : '') +
+      btn('save', 'Salvar · Kombucha ' + s.stock, '', !s.stock) +
+      primary('door', 'Encerrar o dia / Ir para a porta')
+  } else if (phase === 'Noite') {
+    const d = dialogue(p)
+    html =
+      '<h2>' +
+      p.name +
+      '</h2><blockquote>“' +
+      d.intro +
+      '”</blockquote>' +
+      d.questions.map((t, j) => btn('ask', t, j, s.talk === j)).join('') +
+      (s.talk == null
+        ? '<p>Interrogue antes de abrir.</p>'
+        : '<blockquote>“' +
+          d.replies[s.talk] +
+          '”</blockquote><div class="row">' +
+          primary('yes', 'Abrir a porta') +
+          btn('no', 'Recusar entrada') +
+          '</div>')
+  } else if (phase === 'Madrugada') {
+    html =
+      '<h2>Madrugada</h2><p>' +
+      s.news +
+      '</p>' +
+      table(house(s)) +
+      primary(
+        'next',
+        s.result === null ? 'Ouvir próximo boletim' : 'Conhecer desfecho'
+      )
+  } else {
+    html =
+      '<h2>' +
+      endings[s.end][0] +
+      '</h2><blockquote>' +
+      endings[s.end][1] +
+      '</blockquote>' +
+      btn('report', 'Relatório forense') +
+      '<div id="report" hidden>' +
+      table(
+        s.people
+          .filter((a) => a.status !== 'ausente')
+          .map((a) => [a.name, a.v ? 'Visitante' : 'Humano', a.status])
+      ) +
+      '<p>Deborah Silvério · httpsdebs</p></div>' +
+      primary('menu', 'Tela inicial')
+  }
+  if (!menu && s.log.length)
+    html +=
+      '<details><summary>' +
+      s.log[0] +
+      '</summary>' +
+      s.log.map((line) => '<p>' + line + '</p>').join('') +
+      '</details>'
+  $('panel').innerHTML =
+    html + (game.storageError ? '<p>Falha ao salvar. Exporte o JSON.</p>' : '')
+  const paranoia = menu ? 0 : Math.min(1, (s.day - 1 + s.errors) / 7)
+  view.renderPortrait(p || null, { mode, zoomTarget: i, paranoia })
+  $('frame').classList.toggle('photo', mode === 'aura')
+  clearTimeout(timer)
+  audio.setDoorClosed(phase === 'Noite')
+  audio.setParanoia(paranoia)
+  audio.setScene(scene, s?.day || 1)
+  if (action === 'kill') {
+    audio.setScene('kill', s.day)
+    timer = setTimeout(() => audio.setScene(scene, s.day), 2400)
+  }
+  if (phase === 'Manhã') audio.playSfx('static')
+  if (phase === 'Noite' && action !== 'ask') {
+    animate($('frame'), 'reveal')
+    animate($('panel'), 'stamp')
+    audio.playSfx('knock')
+  }
+  if (action === 'test') {
+    animate($('frame'), i === 5 ? 'flip' : 'reveal')
+    if (i === 5) {
+      view.triggerAuraFlash()
+      audio.playSfx('flash')
+    }
+  }
+  if (['out', 'keep', 'kill', 'yes', 'no'].includes(action))
+    animate($('panel'), 'stamp')
+}
+function inspect() {
+  const s = game.getState()
+  $('seed').value = s?.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]
+  $('stats').innerHTML =
+    '<p>' +
+    (s
+      ? 'Semente ' + s.seed + ' · RNG ' + s.rng + ' · ' + s.phase
+      : 'Partida ainda não iniciada') +
+    '</p><p>Manhã → Dia → Noite → Madrugada<br>↑____________________↵ ou Final<br>Dia → Julgamento</p><p>Visitante por sorteio após Nilo · 38%</p>' +
+    table([
+      ['Sinal', 'Humano', 'Visitante'],
+      ...tests.map((t) => [t, '13%', '75%']),
+    ])
+  $('inspector').querySelector('[data-key=export]').disabled = !s
+  $('inspector').querySelector('output').textContent = ''
+  $('inspector').showModal()
+}
+function error(message) {
+  const out = document.querySelector('dialog[open] output')
+  if (out) out.textContent = message
+  else alert(message)
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button')
+  if (!b) return
+  const k = b.dataset.key,
+    n = b.dataset.n ? Number(b.dataset.n) : undefined
+  try {
+    if (k === 'close') return b.closest('dialog').close()
+    if (k === 'inspect') return inspect()
+    if (k === 'export') {
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(
+        new Blob([game.exportForensicJSON()], { type: 'application/json' })
+      )
+      a.download = 'vigilia.json'
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+      return
+    }
+    audio.unlock().catch(() => {})
+    if (k === 'audio') return $('sound').showModal()
+    if (k === 'mute') {
+      b.textContent = audio.toggleMute() ? 'Ativar som' : 'Silenciar'
+      return
+    }
+    if (k === 'preview') {
+      audio.setScene($('scene').value, game.getState()?.day || 1)
+      return error('Prévia · ' + scenes[$('scene').value])
+    }
+    if (k === 'video' || k === 'remove') {
+      const id = $('link').value.trim()
+      if (k === 'video' && !id) return error('Informe um link ou ID.')
+      return error(
+        audio.setYoutubeTrack($('scene').value, k === 'remove' ? '' : id)
+          ? k === 'remove'
+            ? 'Vínculo removido.'
+            : 'Vídeo vinculado.'
+          : 'Endereço inválido.'
+      )
+    }
+    if (k === 'report') {
+      clearTimeout(timer)
+      $('report').hidden = !$('report').hidden
+      audio.setScene(
+        $('report').hidden ? 'end' + game.getState().end : 'credits',
+        game.getState().day
+      )
+      if (!$('report').hidden) animate($('report'), 'flip')
+      return
+    }
+    audio.playSfx('click')
+    if (k === 'menu') menu = true
+    else if (['new', 'continue', 'seed', 'manual'].includes(k)) {
+      if (k === 'seed' && !$('seed').reportValidity()) return
+      if (k === 'manual' && !game.loadSave(true))
+        return error('Nenhum registro manual disponível.')
+      if (k === 'new' || k === 'seed')
+        game.newGame(k === 'seed' ? Number($('seed').value) : undefined)
+      $('inspector').close()
+      menu = false
+    } else game.act(k, n)
+    render(k)
+    if (k !== 'ask') window.scrollTo(0, 0)
+  } catch (err) {
+    error(err.message)
+  }
+})
+$('volume').oninput = (e) => audio.setVolume(e.target.value / 100)
+$('files').onchange = $('folder').onchange = (e) => {
+  const map = audio.loadLocalFolder(e.target.files)
+  $('tracks').replaceChildren()
+  for (const [key, list] of Object.entries(map)) {
+    const row = document.createElement('div')
+    row.textContent = scenes[key] + ' · ' + (list.join(', ') || 'Sintetizado')
+    $('tracks').append(row)
+  }
+}
+$('import').onchange = async (e) => {
+  const file = e.target.files[0]
+  if (!file) return
+  try {
+    game.importForensicJSON(await file.text())
+    menu = false
+    $('inspector').close()
+    render()
+  } catch {
+    error('Arquivo de partida inválido.')
+  }
+  e.target.value = ''
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    view.pause()
+    audio.pause()
+  } else {
+    view.resume()
+    audio.resume()
+  }
+})
+render()
