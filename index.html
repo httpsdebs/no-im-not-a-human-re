@@ -1,105 +1,133 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <meta name="theme-color" content="#151612" />
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Vigília Solar</title>
-  <link rel="stylesheet" href="styles.css" />
-  <body data-mode="menu">
-    <header>
-      <button id="menuHeader" data-key="menu">Menu</button
-      ><span id="meter"></span
-      ><button id="audioHeader" data-key="audio">Pasta de trilha</button
-      ><button data-key="muteHUD" id="muteHUD">Som: ON</button>
-    </header>
-    <main>
-      <figure>
-        <div id="frame">
-          <canvas id="screen" width="640" height="640"></canvas>
-          <div id="annotation"></div>
-          <button data-key="flip" id="turnPhoto" aria-pressed="false">
-            Virar fotografia
-          </button>
-        </div>
-      </figure>
-      <section aria-live="polite" id="panel"></section>
-    </main>
-    <footer>
-      <button
-        id="inspectFooter"
-        data-key="inspect"
-        title="Inspetor de estados (F2)"
-      >
-        DEV / RE
-      </button>
-    </footer>
-    <dialog id="credits"
-      ><button data-key="close">Voltar</button>
-      <h2>Relatório forense</h2>
-      <div id="report"></div>
-      <p>Criação e desenvolvimento<br />Deborah Silvério · httpsdebs</p></dialog
-    >
-    <dialog id="inspector"
-      ><button data-key="close">Fechar</button>
-      <h2>Inspetor de estados</h2>
-      <div id="stats"></div>
-      <label
-        >Semente para nova partida<input
-          id="seed"
-          type="number"
-          min="0"
-          max="4294967295"
-          step="1"
-          required
-      /></label>
-      <button data-key="seed">Começar com esta semente</button>
-      <hr />
-      <button data-key="export">Exportar JSON</button
-      ><button data-key="manual">Restaurar registro manual</button>
-      <label
-        >Importar partida JSON<input
-          type="file"
-          id="import"
-          accept=".json,application/json"
-      /></label>
-      <output></output
-    ></dialog>
-    <dialog id="sound"
-      ><button data-key="close">Fechar</button>
-      <h2>Áudio / Trilha</h2>
-      <label
-        >Volume<input
-          type="range"
-          id="volume"
-          min="0"
-          max="100"
-          value="60" /></label
-      ><button data-key="mute">Silenciar</button>
-      <label
-        >Pasta de áudio local<input
-          id="folder"
-          type="file"
-          webkitdirectory
-          multiple
-          accept="audio/*"
-      /></label>
-      <label
-        >Faixas avulsas<input id="files" type="file" multiple accept="audio/*"
-      /></label>
-      <div id="tracks">
-        Ambiência sintetizada. Use arquivos numerados de 02 a 34.
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <canvas id="game-canvas" aria-label="Cena em primeira pessoa de Vigília Solar"></canvas>
+
+  <!-- HUD Superior Minimalista -->
+  <header id="hud-top" class="hud-top">
+    <div class="hud-status">
+      <span id="hud-day">DIA 01 / 07</span>
+      <span class="sep">·</span>
+      <span id="hud-phase">MANHÃ</span>
+      <span class="sep">·</span>
+      <span id="hud-room">SALA DE ESTAR</span>
+      <span class="sep">·</span>
+      <span id="hud-energy">ENERGIA: ●●●</span>
+      <span class="sep">·</span>
+      <span id="hud-sheltered">ABRIGADOS: 0</span>
+    </div>
+    <div class="hud-controls">
+      <label class="hud-btn" for="trilha-folder-input" title="Selecionar pasta com faixas 02 a 34">
+        PASTA DE TRILHA
+      </label>
+      <input id="trilha-folder-input" type="file" webkitdirectory directory multiple accept="audio/*" hidden />
+      <button id="btn-mute" class="hud-btn" type="button">SOM: ON</button>
+      <button id="btn-dev" class="hud-btn hud-btn-subtle" type="button" title="Inspetor técnico (F2)">DEV / RE</button>
+    </div>
+  </header>
+
+  <!-- Alerta de Porta / Aviso de Proximidade 3D -->
+  <div id="door-alert" class="door-alert hidden">
+    BATIDAS NA PORTA PRINCIPAL — CAMINHE ATÉ A PORTA (SETAS) PARA OLHAR NO OLHO MÁGICO
+  </div>
+
+  <div id="interact-prompt" class="interact-prompt hidden">
+    <span id="interact-text">[ ESPAÇO / E ] INTERAGIR</span>
+  </div>
+
+  <!-- Controles de Movimento (Setas) para Teclado & Toque -->
+  <div id="nav-pad" class="nav-pad" aria-label="Controles de movimento">
+    <div class="nav-hint">SETAS / WASD: ANDAR · ESPAÇO / E: INTERAGIR · ESC: VOLTAR</div>
+    <div class="nav-buttons">
+      <button type="button" class="nav-key" data-key="ArrowLeft" aria-label="Virar esquerda">◄</button>
+      <button type="button" class="nav-key" data-key="ArrowUp" aria-label="Andar frente">▲</button>
+      <button type="button" class="nav-key" data-key="ArrowDown" aria-label="Andar trás">▼</button>
+      <button type="button" class="nav-key" data-key="ArrowRight" aria-label="Virar direita">►</button>
+      <button type="button" class="nav-key nav-key-action" data-key="Space">USAR</button>
+    </div>
+  </div>
+
+  <!-- Foto Polaroid da Câmera de Aura -->
+  <div id="polaroid-overlay" class="polaroid-overlay hidden">
+    <div id="polaroid-card" class="polaroid-card" title="Clique para girar a revelação">
+      <div class="polaroid-face polaroid-front">
+        <canvas id="polaroid-canvas" width="200" height="200"></canvas>
+        <div class="polaroid-caption">CÂMERA DE AURA // CLIQUE PARA VIRAR</div>
       </div>
-      <label>Cena<select id="scene"></select></label>
-      <label
-        >Link ou ID de vídeo opcional<input
-          id="link"
-          placeholder="Cole o endereço"
-      /></label>
-      <button data-key="preview">Ouvir cena</button
-      ><button data-key="video">Vincular vídeo</button
-      ><button data-key="remove">Remover vínculo</button> <output></output>
-      <div id="video"></div
-    ></dialog>
-    <script type="module" src="src/main.js"></script>
-  </body>
+      <div class="polaroid-face polaroid-back">
+        <p id="polaroid-notes">Emulsão térmica revelada.</p>
+      </div>
+    </div>
+    <button id="btn-close-polaroid" class="hud-btn" type="button">GUARDAR FOTO</button>
+  </div>
+
+  <!-- Tela Inicial Imersiva -->
+  <section id="title-screen" class="title-screen">
+    <div class="title-box">
+      <p class="title-kicker">TRANSMISSÃO DE EMERGÊNCIA // PERÍMETRO VEDADO</p>
+      <h1>VIGÍLIA SOLAR</h1>
+      <p class="title-sub">
+        O sol queima qualquer pele exposta durante o dia. À noite, algo bate à porta pedindo abrigo.
+        Caminhe pela casa com as setas, interrogue quem entra e vigie os sinais antes do amanhecer.
+      </p>
+      <div class="title-actions">
+        <button id="btn-start-game" class="action-btn action-btn-primary" type="button">INICIAR VIGÍLIA</button>
+        <button id="btn-load-manual" class="action-btn" type="button">RESTAURAR KOMBUCHA</button>
+      </div>
+      <p class="title-credit">Criação e desenvolvimento: Deborah Silvério · httpsdebs</p>
+    </div>
+  </section>
+
+  <!-- Caixa de Diálogo, Interrogatório e Exames Físicos -->
+  <section id="dialogue-box" class="dialogue-box hidden">
+    <div class="dialogue-header">
+      <span id="speaker-name" class="speaker-name">TRANSMISSÃO</span>
+      <span id="speaker-role" class="speaker-role">CANAL 03</span>
+      <button id="btn-close-dialogue" class="hud-btn hidden" type="button">AFASTAR [ESC]</button>
+    </div>
+    <p id="dialogue-text" class="dialogue-text"></p>
+    <div id="dialogue-choices" class="dialogue-choices"></div>
+    <div id="dialogue-actions" class="dialogue-actions"></div>
+  </section>
+
+  <!-- Tela de Fim de Jogo -->
+  <section id="ending-screen" class="ending-screen hidden">
+    <div class="ending-box">
+      <p class="title-kicker">REGISTRO FINAL DA VIGÍLIA</p>
+      <h2 id="ending-title">FINAL</h2>
+      <p id="ending-epilogue" class="ending-epilogue"></p>
+      <div id="ending-stats" class="ending-stats"></div>
+      <div class="title-actions">
+        <button id="btn-restart" class="action-btn action-btn-primary" type="button">NOVA PARTIDA</button>
+      </div>
+      <p class="title-credit">Deborah Silvério · httpsdebs</p>
+    </div>
+  </section>
+
+  <!-- Inspetor Técnico Oculto (F2) -->
+  <aside id="dev-drawer" class="dev-drawer hidden">
+    <div class="dev-header">
+      <strong>INSPETOR TÉCNICO (F2)</strong>
+      <button id="btn-close-dev" class="hud-btn" type="button">FECHAR</button>
+    </div>
+    <div class="dev-body">
+      <label>Semente RNG:
+        <input id="dev-seed-input" type="number" value="2026" />
+      </label>
+      <div class="dev-row">
+        <button id="btn-dev-apply-seed" class="hud-btn" type="button">APLICAR SEMENTE</button>
+        <button id="btn-dev-next-night" class="hud-btn" type="button">FORÇAR NOITE</button>
+      </div>
+      <pre id="dev-state-dump"></pre>
+    </div>
+  </aside>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
 </html>

@@ -1,467 +1,475 @@
-import rules from './rules.js'
+// Máquina de Estados de Vigília Solar — Ciclo de 7 Dias/Noites, 6 Exames e 5 Finais
+// Autoria: Deborah Silvério (httpsdebs)
 
-const { meta, inspection_tools: tools, rng_civilian_pool: pool } = rules
-const tests = tools.map((t) => t.label)
-const clues = tools.map((t) => t.visitor_clues.join(' '))
-const notes = rules.daily_broadcasts.map((b) => b.anchor_text)
-export const dailyClues = rules.daily_broadcasts.map((b) => b.headline)
-const endings = rules.endings.map((e) => [e.title, e.epilogue])
-const rooms = ['Sala', 'Cozinha', 'Corredor', 'Porão']
-const jobs = [
-  'Mecânico',
-  'Enfermeira',
-  'Avó',
-  'Entregador',
-  'Professora',
-  'Produtor de kombucha',
-]
-const aliases = [
-  ['Mateus', 'Rafael', 'Vicente'],
-  ['Nádia', 'Lúcia', 'Vera'],
-  ['Dona Neide', 'Dona Marta', 'Dona Inês'],
-  ['Rui', 'João', 'Davi'],
-  ['Maíra', 'Silvia', 'Ana'],
-  ['Seu Bento', 'Seu Rui', 'Seu Afonso'],
-]
-const cast = {
-  0: {
-    name: 'Iara',
-    room: 'Sala',
-    role: 'Moradora',
-    house_dialogue: 'Fiquei de guarda desde o amanhecer. Pode começar por mim.',
-    appearance: { face: 'oval', hair: 'long', coat: 'sweater' },
+const DAILY_BROADCASTS = [
+  { day: 1, text: "BOLETIM DIA 01: A radiação solar ultrapassou 68 graus. Não abra para ninguém durante o dia. Primeiro sinal dos Visitantes catalogado: DENTES perfeitamente brancos e simétricos demais, ou gengivas sangrando." },
+  { day: 2, text: "BOLETIM DIA 02: Falha elétrica nos bairros periféricos. Segundo marcador confirmado: OLHOS severamente injetados de sangue ou tremor involuntário das pupilas." },
+  { day: 3, text: "BOLETIM DIA 03: Movimentos rasos detectados sob o solo. Como escavam para emergir, apresentam MÃOS com terra escura incrustada sob as unhas." },
+  { day: 4, text: "BOLETIM DIA 04: Autópsias confirmaram anomalia cutânea: AXILAS completamente lisas sem pelos ou cobertas por crescimento fúngico esbranquiçado." },
+  { day: 5, text: "BOLETIM DIA 05: Parasitas subterrâneos buscam cavidades úmidas. Inspecione os OUVIDOS: pequenos insetos no canal auditivo indicam contaminação." },
+  { day: 6, text: "BOLETIM DIA 06: Milícias patrulham as ruas. Use a CÂMERA DE AURA em casos duvidosos: organismos miméticos deixam manchas negras na revelação." },
+  { day: 7, text: "BOLETIM FINAL DIA 07: Pico da tempestade geomagnética esta noite. Modelos apontam estabilização solar amanhã ao amanhecer. Resista até lá." }
+];
+
+const INSPECTION_TOOLS = [
+  {
+    id: 'teeth',
+    label: 'OLHAR DENTES',
+    zoom: 'mouth',
+    visitor: 'Dentes alinhados demais, brancos como porcelana sintética, com filete escuro na gengiva.',
+    human: 'Dentes levemente amarelados e irregulares, com desgaste natural.'
   },
-  13: {
-    name: 'O Pregador',
-    room: 'Porão',
-    role: 'Pregador',
-    appearance: { face: 'long', hair: 'short', coat: 'trench', beard: true },
-    door_knock: 'O solo já se abriu. Por que esta casa continua fechada?',
-    door_dialogues: [
-      {
-        player: 'Quem vem com você?',
-        npc:
-          'A próxima humanidade. Você chama de Visitantes os seus herdeiros.',
-      },
-      {
-        player: 'O que pretende aqui?',
-        npc: 'Sair do sol. E ensinar vocês a acolher quem vem da terra.',
-      },
+  {
+    id: 'eyes',
+    label: 'OLHAR OLHOS',
+    zoom: 'eyes',
+    visitor: 'As pupilas vibram em microespasmos horizontais e a esclera está tomada de sangue.',
+    human: 'Olheiras profundas de exaustão, mas reflexo pupilar estável.'
+  },
+  {
+    id: 'hands',
+    label: 'OLHAR MÃOS',
+    zoom: 'hands',
+    visitor: 'Terra úmida e escura compactada fundo sob todas as unhas.',
+    human: 'Calos nas palmas e unhas roídas pelo nervosismo, sem terra.'
+  },
+  {
+    id: 'armpits',
+    label: 'OLHAR AXILAS',
+    zoom: 'armpits',
+    visitor: 'Pele lisa como cera sem um único pelo, com pontos fúngicos esbranquiçados.',
+    human: 'Suor pelo calor abafado e pelos naturais.'
+  },
+  {
+    id: 'ears',
+    label: 'OLHAR OUVIDOS',
+    zoom: 'ears',
+    visitor: 'Um pequeno inseto quitinoso recua para dentro do canal auditivo sob a luz.',
+    human: 'Canal auditivo comum, sem parasitas.'
+  },
+  {
+    id: 'aura',
+    label: 'CÂMERA DE AURA',
+    zoom: 'aura',
+    visitor: 'Manchas negras densas corroem o contorno espectral na revelação polaroid.',
+    human: 'Contorno espectral contínuo em âmbar e verde pálido.'
+  }
+];
+
+const SCRIPTED_NIGHTS = {
+  1: {
+    id: 'neighbor_1',
+    name: 'Artur (Vizinho)',
+    role: 'Vizinho da Rua de Baixo',
+    isVisitor: false,
+    seed: 101,
+    appearance: { face: 'oval', hair: 'short' },
+    symptoms: {},
+    knockText: 'Ei! Sou eu, o Artur da casa 14! O telhado da minha varanda cedeu com o calor, abre antes que eu vire cinzas!',
+    questions: [
+      { q: 'Como você atravessou a rua sem se queimar?', a: 'Esperei o sol baixar atrás dos prédios e corri rente ao muro. Pode me examinar lá dentro se quiser!' },
+      { q: 'Você ouviu o boletim da TV hoje?', a: 'Ouvi no rádio de pilha! Olha meus dentes, meus olhos, o que precisar. Só não me deixa aqui fora.' }
     ],
+    houseLine: 'Obrigado por abrir. Se precisar gastar energia para me examinar e ficar tranquilo, eu deixo.'
   },
-}
-for (const p of rules.scripted_encounters) cast[p.night * 3 - 2] = p
+  2: {
+    id: 'cat_woman_2',
+    name: 'Helena & o Gato Preto',
+    role: 'Refugiada com Gato',
+    isVisitor: false,
+    bringsCat: true,
+    seed: 202,
+    appearance: { face: 'narrow', hair: 'bun' },
+    symptoms: {},
+    knockText: 'Por favor... eu só preciso de um canto no corredor para mim e para o meu gato preto.',
+    questions: [
+      { q: 'Por que você está carregando um gato numa hora dessas?', a: 'Ele sente quando algo errado se aproxima. Se você alimentar ele de dia, nada encosta na gente à noite.' },
+      { q: 'De onde vocês fugiram?', a: 'Do abrigo da estação. Todo mundo lá começou a sorrir igual demais depois da segunda noite.' }
+    ],
+    houseLine: 'Se tiver ração no corredor, alimente o gato antes de trancar a porta à noite.'
+  },
+  3: {
+    id: 'pale_stranger_3',
+    name: 'O Homem Pálido',
+    role: 'Visitante Alfa',
+    isVisitor: true,
+    is_alpha: true,
+    seed: 303,
+    appearance: { face: 'elongated', hair: 'bald' },
+    symptoms: { teeth: true, eyes: true, hands: true, armpits: true, ears: true, aura: true },
+    knockText: 'Boa noite. A luz da sua fresta está acesa. Você está completamente sozinho aí dentro?',
+    questions: [
+      { q: 'Tem gente armada comigo aqui dentro. Vá embora.', a: 'Consigo ouvir mais de uma respiração atrás da madeira. Talvez eu volte quando a casa estiver silenciosa.' },
+      { q: 'Quem é você?', a: 'Alguém que sabe esperar. Se você estiver sozinho, essa tranca não vai segurar.' }
+    ],
+    houseLine: '...'
+  },
+  4: {
+    id: 'fema_4',
+    name: 'Agentes de Quarentena',
+    role: 'Contenção Sanitária',
+    faction: 'fema',
+    seed: 404,
+    appearance: { face: 'square', hair: 'helmet' },
+    symptoms: {},
+    knockText: 'Protocolo de contenção sanitária. Precisamos recolher um abrigado para triagem no perímetro central.',
+    questions: [
+      { q: 'Para onde vocês levam as pessoas?', a: 'Centro de isolamento regional. Entregar um abrigado evita a interdição imediata do seu imóvel.' }
+    ],
+    houseLine: ''
+  },
+  6: {
+    id: 'vigilante_6',
+    name: 'O Vigilante da Milícia',
+    role: 'Patrulha Civil',
+    faction: 'vigilante',
+    seed: 606,
+    appearance: { face: 'square', hair: 'short' },
+    symptoms: {},
+    knockText: 'Encoste o rosto no olho mágico. Estou limpando este quarteirão antes do último amanhecer.',
+    questions: [
+      { q: 'Eu também estou filtrando quem entra aqui.', a: 'Vamos conferir se você não executou inocentes por puro pânico.' }
+    ],
+    houseLine: ''
+  }
+};
 
-function fresh(seed) {
-  const s = {
-    seed,
-    rng: seed,
-    day: 1,
-    phase: 'Manhã',
-    energy: meta.base_daily_energy,
-    coffee: true,
-    bonus: 0,
-    asked: [],
-    people: [],
-    queue: [],
-    log: [],
-    moves: [],
-    shield: false,
-    stock: 2,
-    errors: 0,
-    verdicts: [],
-    food: 2,
-    cat: false,
-  }
-  function random() {
-    s.rng = (Math.imul(s.rng, 1664525) + 1013904223) >>> 0
-    return s.rng / 4294967296
-  }
-  let deck = []
-  const counts = Array(pool.length).fill(0)
-  for (let i = 0; i <= meta.total_days * 3; i++) {
-    if (!deck.length) deck = pool.map((_, j) => j)
-    const job = cast[i]
-      ? -1
-      : deck.splice(Math.floor(random() * deck.length), 1)[0]
-    const person = cast[i] || pool[job]
-    const v = job < 0 ? !!person.is_visitor : random() < 0.38
-    const possible = person.visitor_symptom_pool || tools.map((t) => t.id)
-    const signals = tools.map(
-      (t) =>
-        person.symptoms?.[t.id] ??
-        (v && possible.includes(t.id) && random() < 0.75)
-    )
-    if (v && !signals.some(Boolean))
-      signals[tools.findIndex((t) => t.id === possible[0])] = true
-    const variant = tools.map(() => Number(random() < 0.5))
-    if (!v && job >= 0 && job < 3) {
-      signals[2 - job] = true
-      variant[2 - job] = Number(job === 1)
-    }
-    const repeat = job < 0 ? 0 : counts[job]++
-    s.people.push({
-      id: i,
-      job,
-      v,
-      signals,
-      variant,
-      name: repeat ? aliases[job][repeat - 1] : person.name,
-      role: person.role || jobs[job],
-      appearance: person.appearance,
-      brings_cat: !!person.brings_cat,
-      is_alpha: !!person.is_alpha,
-      is_faction: person.is_faction || false,
-      room: person.room || rooms[i % 4],
-      status: i ? 'ausente' : 'abrigado',
-      seen: [],
-      face: Math.floor(random() * 65536),
-    })
-  }
-  return s
+const RNG_POOL = [
+  { name: 'Carlos (Mecânico)', role: 'Mecânico', appearance: { face: 'square', hair: 'short' }, knock: 'Estava preso no fosso da oficina desde ontem. Tenho ferramentas na mochila.', pool: ['hands', 'teeth', 'aura'] },
+  { name: 'Beatriz (Enfermeira)', role: 'Enfermeira', appearance: { face: 'oval', hair: 'bob' }, knock: 'O posto de saúde fechou quando o gerador derreteu. Posso ajudar quem estiver ferido.', pool: ['eyes', 'ears', 'aura'] },
+  { name: 'Dona Lourdes', role: 'Moradora', appearance: { face: 'round', hair: 'white_bun' }, knock: 'Meu neto saiu para buscar água e não voltou. Não consigo ficar sozinha no escuro.', pool: ['armpits', 'ears', 'aura'] },
+  { name: 'Tiago (Entregador)', role: 'Entregador', appearance: { face: 'narrow', hair: 'short' }, knock: 'Minha moto fundiu a dois quarteirões daqui. Tenho latas de energético na bolsa.', pool: ['teeth', 'eyes', 'hands'] },
+  { name: 'Mariana (Professora)', role: 'Professora', appearance: { face: 'oval', hair: 'long' }, knock: 'Passei o dia escondida no porão da escola. Ouvi passos pesados rondando a rua agora pouco.', pool: ['eyes', 'armpits', 'aura'] },
+  { name: 'Seu Oswaldo', role: 'Aposentado', appearance: { face: 'elongated', hair: 'bald' }, knock: 'Trouxe uma garrafa de Kombucha caseira. Deixa eu entrar antes que aquelas coisas voltem.', pool: ['teeth', 'hands', 'ears'] }
+];
+
+function mulberry32(seed) {
+  let a = (Number(seed) || 2026) >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
-const home = (s) => s.people.filter((p) => p.status === 'abrigado')
-const visitor = (s) => s.people[s.queue[0]]
-function prepare(s) {
-  s.phase = 'Noite'
-  s.talk = null
-  s.asked = []
-  s.choice = null
-  s.test = null
-  const start = 1 + 3 * (s.day - 1)
-  s.queue = [start, start + 1]
-  if ((s.people[start].face & 1) === 1) s.queue.push(start + 2)
-}
-function act(s, key, n) {
-  const p = s.people[n],
-    inside = home(s),
-    q = visitor(s)
-  function finish(i) {
-    s.end = i
-    s.phase = 'Final'
+
+export class GameStateMachine {
+  constructor(seed = 2026) {
+    this.seed = Number(seed) || 2026;
+    this.rng = mulberry32(this.seed);
+    this.reset(this.seed);
   }
-  function spend(cost) {
-    if (s.energy < cost) throw Error('Energia insuficiente')
-    s.energy -= cost
+
+  reset(newSeed = this.seed) {
+    this.seed = Number(newSeed) || 2026;
+    this.rng = mulberry32(this.seed);
+    this.state = {
+      day: 1,
+      phase: 'MANHÃ', // 'MANHÃ' | 'DIA' | 'NOITE' | 'FIM'
+      energy: 3,
+      maxEnergy: 4,
+      coffeeUsedToday: false,
+      kombuchaAvailable: true,
+      hasCat: false,
+      catFedToday: false,
+      sheltered: [],
+      nightQueue: [],
+      currentDoorVisitor: null,
+      innocentKills: 0,
+      visitorsEliminated: 0,
+      femaTaken: 0,
+      ending: null,
+      log: []
+    };
   }
-  function log(t) {
-    s.log.unshift('Dia ' + s.day + ' · ' + t)
+
+  getDailyBroadcast() {
+    return DAILY_BROADCASTS[Math.min(DAILY_BROADCASTS.length - 1, this.state.day - 1)];
   }
-  function check(ok) {
-    if (!ok) throw Error('Ação inválida')
+
+  getInspectionTools() {
+    return INSPECTION_TOOLS;
   }
-  if (s.moves.length >= 20000) throw Error('Limite do registro atingido')
-  if (s.phase === 'Manhã' && key === 'start') {
-    s.phase = 'Dia'
-    s.choice = null
-  } else if (s.phase === 'Dia') {
-    if (key === 'pick' && inside.includes(p)) {
-      s.choice = n
-      s.test = null
-    } else if (key === 'coffee' && s.coffee && s.energy < 4) {
-      s.coffee = false
-      s.energy += meta.coffee_bonus_energy
-      log('Café consumido. Energia +1.')
-    } else if (key === 'feed' && s.cat && s.food && !s.shield) {
-      s.food--
-      s.shield = true
-      log('O gato vigia o piso.')
-    } else if (key === 'save' && s.stock) {
-      s.stock--
-      log('Kombucha consumida. Registro manual.')
-    } else if (key === 'door') prepare(s)
-    else {
-      const a = s.people[s.choice]
-      check(inside.includes(a))
-      if (key === 'test' && Number.isInteger(n) && tests[n]) {
-        if (!a.seen.includes(n)) {
-          spend(tools[n].energy_cost)
-          a.seen.push(n)
-        }
-        s.test = n
-      } else if (['keep', 'out', 'kill'].includes(key)) {
-        if (key !== 'keep') a.status = key === 'out' ? 'expulso' : 'eliminado'
-        log(
-          a.name +
-            ' · ' +
-            (key === 'kill'
-              ? a.v
-                ? 'Espasmos involuntários. Era um Visitante.'
-                : 'Três sacos mortuários. Era uma pessoa inocente.'
-              : a.status)
-        )
-        if (key === 'kill') {
-          s.verdicts.push({ day: s.day, name: a.name, visitor: a.v })
-          if (!a.v) s.errors++
-        }
-        s.choice = null
-      } else throw Error('Decisão inválida')
+
+  startDayMorning() {
+    this.state.phase = 'MANHÃ';
+    this.state.energy = 3;
+    this.state.coffeeUsedToday = false;
+    this.state.catFedToday = false;
+    this.state.nightQueue = [];
+    this.state.currentDoorVisitor = null;
+  }
+
+  enterDayExploration() {
+    this.state.phase = 'DIA';
+  }
+
+  drinkCoffee() {
+    if (this.state.coffeeUsedToday) return { ok: false, msg: 'A cafeteira já está vazia hoje.' };
+    this.state.coffeeUsedToday = true;
+    this.state.energy = Math.min(this.state.maxEnergy, this.state.energy + 1);
+    return { ok: true, msg: 'Você tomou café forte. (+1 Ponto de Energia)' };
+  }
+
+  useKombuchaSave() {
+    if (!this.state.kombuchaAvailable) return { ok: false, msg: 'A garrafa de Kombucha já foi consumida.' };
+    this.state.kombuchaAvailable = false;
+    localStorage.setItem('vigilia_solar_manual_save', JSON.stringify({
+      seed: this.seed,
+      state: this.state
+    }));
+    return { ok: true, msg: 'Você bebeu a Kombucha fermentada. Ponto de restauração salvo.' };
+  }
+
+  loadManualSave() {
+    const raw = localStorage.getItem('vigilia_solar_manual_save');
+    if (!raw) return false;
+    try {
+      const parsed = JSON.parse(raw);
+      this.seed = parsed.seed || 2026;
+      this.rng = mulberry32(this.seed);
+      this.state = parsed.state;
+      return true;
+    } catch (_) {
+      return false;
     }
-  } else if (s.phase === 'Noite' && q) {
-    if (key === 'ask' && [0, 1].includes(n)) {
-      s.talk = n
-      if (!s.asked.includes(n)) s.asked.push(n)
+  }
+
+  feedCat() {
+    if (!this.state.hasCat) return { ok: false, msg: 'Não há nenhum gato na casa.' };
+    if (this.state.catFedToday) return { ok: false, msg: 'O gato já foi alimentado hoje e está vigiando o corredor.' };
+    this.state.catFedToday = true;
+    return { ok: true, msg: 'O gato preto comeu a ração e ficou alerta junto à porta. A casa está protegida esta noite.' };
+  }
+
+  inspectNpc(npcId, toolId) {
+    const npc = this.state.sheltered.find((n) => n.id === npcId);
+    const tool = INSPECTION_TOOLS.find((t) => t.id === toolId);
+    if (!npc || !tool) return { ok: false, msg: 'Alvo inválido.' };
+    if (this.state.energy <= 0) return { ok: false, msg: 'Sem energia restante hoje. Tome café ou encerre o dia.' };
+
+    this.state.energy -= 1;
+    const positive = Boolean(npc.symptoms && npc.symptoms[tool.id]);
+    const clue = positive ? tool.visitor : tool.human;
+    npc.inspected = npc.inspected || {};
+    npc.inspected[tool.id] = positive ? 'POSITIVO' : 'NORMAL';
+
+    return {
+      ok: true,
+      positive,
+      zoom: tool.zoom,
+      msg: `[${tool.label}] ${clue}`
+    };
+  }
+
+  expelNpc(npcId) {
+    const idx = this.state.sheltered.findIndex((n) => n.id === npcId);
+    if (idx === -1) return null;
+    const [removed] = this.state.sheltered.splice(idx, 1);
+    return `${removed.name} foi colocado para fora antes do amanhecer.`;
+  }
+
+  eliminateNpc(npcId) {
+    const idx = this.state.sheltered.findIndex((n) => n.id === npcId);
+    if (idx === -1) return null;
+    const [removed] = this.state.sheltered.splice(idx, 1);
+    if (removed.isVisitor) {
+      this.state.visitorsEliminated += 1;
+      return {
+        wasVisitor: true,
+        msg: `DISPARO EFETUADO. O corpo de ${removed.name} sofre espasmos involuntários no chão — era um Visitante infiltrado.`
+      };
     } else {
-      check(s.asked.length === 2 && ['yes', 'no'].includes(key))
-      const open = key === 'yes'
-      q.status = open ? 'abrigado' : 'recusado'
-      if (q.is_alpha && !inside.length) {
-        q.status = 'arrombou a porta'
-        finish(2)
-      } else if (q.is_faction === 'fema' && open) {
-        q.status = 'inspeção'
-        if (inside.length) {
-          inside[0].status = 'confiscado'
-          log(inside[0].name + ' foi levado pela quarentena.')
-          if (inside.length === 1) finish(3)
+      this.state.innocentKills += 1;
+      return {
+        wasVisitor: false,
+        msg: `DISPARO EFETUADO. Três sacos mortuários são lacrados no canto. ${removed.name} era um humano inocente.`
+      };
+    }
+  }
+
+  startNight() {
+    this.state.phase = 'NOITE';
+    const queue = [];
+
+    // Encontro fixo da noite se existir
+    const scripted = SCRIPTED_NIGHTS[this.state.day];
+    if (scripted) {
+      queue.push(JSON.parse(JSON.stringify(scripted)));
+    }
+
+    // Completa com 2 civis RNG por noite
+    const count = scripted ? 2 : 3;
+    for (let i = 0; i < count; i++) {
+      const tpl = RNG_POOL[Math.floor(this.rng() * RNG_POOL.length)];
+      const isVisitor = this.rng() < (0.38 + this.state.day * 0.04);
+      const symptoms = {};
+      if (isVisitor) {
+        for (const s of tpl.pool) {
+          if (this.rng() < 0.72) symptoms[s] = true;
         }
-      } else if (q.is_faction === 'vigilante') {
-        log(
-          'Vistoria do Vigilante · pupilas estáveis, dentes naturais, mãos ' +
-            (s.errors ? 'manchadas de sangue.' : 'limpas.')
-        )
-        q.status = s.errors >= 2 ? 'condenação' : 'vistoria concluída'
-        if (s.errors >= 2) finish(4)
-      } else if (open) {
-        if (q.brings_cat) s.cat = true
-        if (!q.v && q.job === 3) s.bonus = 1
-        if (!q.v && q.job === 5) s.stock++
+        if (Object.keys(symptoms).length === 0) symptoms[tpl.pool[0]] = true;
       }
-      log(q.name + ' · ' + q.status)
-      s.queue.shift()
-      s.talk = null
-      s.asked = []
-      if (s.phase === 'Final') s.queue = []
-      else if (!s.queue.length) {
-        s.phase = 'Madrugada'
-        const group = home(s),
-          bad = group.filter((a) => a.v),
-          good = group.filter((a) => !a.v)
-        s.news = 'Nada se moveu no corredor até o amanhecer.'
-        if (
-          bad.length >= meta.visitor_kill_threshold &&
-          good.length &&
-          !s.shield
-        ) {
-          const victim = good.pop()
-          victim.status = 'morto'
-          s.news = victim.name + ' caiu quando o piso se abriu.'
-        } else if (s.shield)
-          s.news = 'O gato riscou o assoalho. Nada atravessou.'
-        s.shield = false
-        log(s.news)
-        s.result =
-          bad.length > good.length
-            ? 2
-            : s.day < meta.total_days
-            ? null
-            : !good.length
-            ? 1
-            : 0
+      queue.push({
+        id: `rng_${this.state.day}_${i}_${Math.floor(this.rng() * 9999)}`,
+        name: tpl.name,
+        role: tpl.role,
+        isVisitor,
+        seed: Math.floor(this.rng() * 10000),
+        appearance: tpl.appearance,
+        symptoms,
+        knockText: tpl.knock,
+        questions: [
+          {
+            q: 'Por que você demorou tanto para procurar abrigo?',
+            a: isVisitor
+              ? 'O calor não me incomoda tanto quanto deveria... mas a noite está fria demais lá fora.'
+              : 'Fiquei preso sob os escombros até o sol baixar. Minhas pernas ainda estão tremendo.'
+          },
+          {
+            q: 'Você aceita passar por exames amanhã cedo?',
+            a: isVisitor
+              ? 'Exames são perda de tempo entre vizinhos. Apenas abra a tranca.'
+              : 'Pode olhar meus olhos, dentes e mãos assim que amanhecer.'
+          }
+        ],
+        houseLine: 'Obrigado por me deixar entrar. Vou ficar quieto no meu canto.'
+      });
+    }
+
+    this.state.nightQueue = queue;
+    this.state.currentDoorVisitor = queue[0] || null;
+    return this.state.currentDoorVisitor;
+  }
+
+  resolveDoorDecision(accept) {
+    const v = this.state.currentDoorVisitor;
+    if (!v) return { done: true };
+
+    let feedback = '';
+
+    // Regras especiais dos encontros fixos
+    if (v.is_alpha) {
+      if (this.state.sheltered.length === 0 || accept) {
+        this._triggerEnding(
+          'FINAL 03 — CASA TOMADA',
+          'Você estava sozinho ou abriu a tranca para o Homem Pálido. Antes do amanhecer, os sorrisos imóveis cercam o corredor.',
+          '12'
+        );
+        return { done: true, ending: this.state.ending };
+      }
+      feedback = 'O Homem Pálido recua para a sombra do poste ao ouvir vozes dentro da casa.';
+    } else if (v.faction === 'fema') {
+      if (accept && this.state.sheltered.length > 0) {
+        const taken = this.state.sheltered.shift();
+        this.state.femaTaken += 1;
+        feedback = `Os agentes recolheram ${taken.name} para o centro de isolamento.`;
+        if (this.state.sheltered.length === 0 && this.state.femaTaken >= 2) {
+          this._triggerEnding(
+            'FINAL 04 — CONFISCO DE QUARENTENA',
+            'Você entregou todos os seus abrigados às equipes de quarentena. Quando a última tranca selou por fora, sua casa virou uma cela.',
+            '27'
+          );
+          return { done: true, ending: this.state.ending };
+        }
+      } else {
+        feedback = 'Os agentes anotam o número da sua casa e se afastam na névoa.';
+      }
+    } else if (v.faction === 'vigilante') {
+      if (this.state.innocentKills >= 2) {
+        this._triggerEnding(
+          'FINAL 05 — JULGAMENTO DO VIGILANTE',
+          'O Vigilante conferiu os sacos mortuários no quintal. O medo transformou sua triagem em execução.',
+          '23'
+        );
+        return { done: true, ending: this.state.ending };
+      }
+      feedback = 'O Vigilante encara seus olhos pela fresta, assente em silêncio e segue patrulhando a rua.';
+    } else {
+      if (accept) {
+        this.state.sheltered.push(v);
+        if (v.bringsCat) this.state.hasCat = true;
+        feedback = `Você destrancou a porta e abrigou ${v.name}.`;
+      } else {
+        feedback = `Você recusou entrada para ${v.name}. Os passos se afastam na rua deserta.`;
       }
     }
-  } else if (s.phase === 'Madrugada' && key === 'next') {
-    if (s.result !== null) finish(s.result)
-    else {
-      s.day++
-      s.phase = 'Manhã'
-      s.energy = meta.base_daily_energy + s.bonus
-      s.bonus = 0
-      s.coffee = true
+
+    this.state.nightQueue.shift();
+    this.state.currentDoorVisitor = this.state.nightQueue[0] || null;
+
+    if (!this.state.currentDoorVisitor) {
+      return this._resolveDawn(feedback);
     }
-  } else throw Error('Fase inválida')
-  s.moves.push([key, n ?? null])
-}
-function restore(raw) {
-  const { seed, moves, version } = JSON.parse(raw)
-  if (
-    version !== 2 ||
-    !Number.isInteger(seed) ||
-    seed < 0 ||
-    seed > 4294967295 ||
-    !Array.isArray(moves) ||
-    moves.length > 20000
-  )
-    throw Error()
-  const s = fresh(seed)
-  for (const [k, n] of moves) {
-    if (typeof k !== 'string' || (n !== null && !Number.isInteger(n)))
-      throw Error()
-    act(s, k, n)
+
+    return {
+      done: false,
+      feedback,
+      nextVisitor: this.state.currentDoorVisitor
+    };
   }
-  return s
-}
 
-export { tests, clues, notes, endings, rooms, jobs, home, visitor }
+  _resolveDawn(lastFeedback) {
+    const visitorsInside = this.state.sheltered.filter((n) => n.isVisitor);
+    const humansInside = this.state.sheltered.filter((n) => !n.isVisitor);
+    let dawnReport = lastFeedback;
 
-export function doorScene(p) {
-  if (p?.is_alpha) return 'special_pale_visitor'
-  if (p?.is_faction) return 'special_' + p.is_faction
-  return p?.id === 13 ? 'special_cult' : 'night_peephole'
-}
-const stories = [
-  'Desci no fosso da oficina. A graxa não sai das unhas.',
-  'Fiquei dois dias sem dormir no posto. Meus olhos ardem.',
-  'Uso dentadura. Meu neto guardava a caixa para mim.',
-  'A moto fundiu. Guardei uma lata de energético para amanhã.',
-  'Na escola, eu anotava os boletins para a turma.',
-  'Trouxe uma garrafa de kombucha. Fermentou no escuro.',
-]
-export function dialogue(p, house = false) {
-  const source = cast[p.id] || pool[p.job]
-  const story = source.house_dialogue || stories[p.job] || source.door_knock
-  const exchanges = [...(source.door_dialogues || [])]
-  if (p.is_faction === 'fema')
-    exchanges.push({
-      player: 'Quantos vão levar?',
-      npc: 'Um. O primeiro da lista. Se for o último, a casa será interditada.',
-    })
-  if (p.is_faction === 'vigilante')
-    exchanges.push({
-      player: 'O que quer examinar?',
-      npc: 'Olhos, mãos e dentes. Agora me explique cada morte nesta casa.',
-    })
-  if (!exchanges.length)
-    exchanges.push(
-      { player: 'Onde passou o dia?', npc: story },
-      {
-        player: 'O que lembra da transmissão?',
-        npc: p.v
-          ? 'Nada. Só aquele chiado debaixo do chão.'
-          : p.job === 4
-          ? notes[0]
-          : 'O calor passou de 68 graus. Mandaram vedar tudo.',
+    // Regra de infiltração: 2+ Visitantes sem gato alimentado atacam 1 humano
+    if (visitorsInside.length >= 2) {
+      if (this.state.catFedToday) {
+        dawnReport += ' Durante a madrugada, o gato preto miou furiosamente e impediu uma emboscada no corredor.';
+      } else if (humansInside.length > 0) {
+        const victim = humansInside[0];
+        this.state.sheltered = this.state.sheltered.filter((n) => n.id !== victim.id);
+        dawnReport += ` MADRUGADA SANGRENTA: Com ${visitorsInside.length} Visitantes infiltrados na casa, ${victim.name} foi atacado antes do amanhecer.`;
+      } else {
+        this._triggerEnding(
+          'FINAL 03 — CASA TOMADA',
+          'Apenas Visitantes restaram dentro das paredes vedadas. Quando o sol nasceu, ninguém humano abriu as janelas.',
+          '12'
+        );
+        return { done: true, ending: this.state.ending };
       }
-    )
-  return {
-    intro: house ? story : source.door_knock,
-    questions: exchanges.map((e) => e.player),
-    replies: exchanges.map((e) => e.npc),
-  }
-}
-const misleading = [
-  'Graxa seca sob as unhas. O cheiro de óleo ainda é forte.',
-  'Olhos vermelhos após dois dias sem sono. O foco permanece estável.',
-  'Dentes brancos e uniformes. A borda da prótese aparece junto à gengiva.',
-]
-export function finding(p, i) {
-  if (!p.v && p.job >= 0 && p.job < 3 && i === 2 - p.job)
-    return misleading[p.job]
-  return tools[i][p.signals[i] ? 'visitor_clues' : 'human_clues'][p.variant[i]]
-}
-export function reading(p, i) {
-  return [
-    'Posso fechar a boca agora?',
-    'Essa luz machuca.',
-    'Não tenho água para lavar as mãos.',
-    'Está muito quente aqui.',
-    'O chiado ainda não passou.',
-    'O que apareceu na foto?',
-  ][i]
-}
-
-function serialize(s) {
-  return JSON.stringify({ version: 2, seed: s.seed, moves: s.moves })
-}
-
-export class GameEngine {
-  state = null
-  storageError = false
-
-  newGame(seed = crypto.getRandomValues(new Uint32Array(1))[0]) {
-    this.state = fresh(Number(seed) >>> 0)
-    this.persist()
-    return this.state
-  }
-  getState() {
-    return this.state
-  }
-  persist() {
-    try {
-      localStorage.setItem('vigilia.v2.auto', serialize(this.state))
-      this.storageError = false
-    } catch {
-      this.storageError = true
     }
-  }
-  loadSave(manual = false) {
-    try {
-      this.state = restore(
-        localStorage.getItem(manual ? 'vigilia.v2.manual' : 'vigilia.v2.auto')
-      )
-      return true
-    } catch {
-      return false
+
+    // Checa conclusão dos 7 dias
+    if (this.state.day >= 7) {
+      const remainingHumans = this.state.sheltered.filter((n) => !n.isVisitor).length;
+      const remainingVisitors = this.state.sheltered.filter((n) => n.isVisitor).length;
+      if (remainingVisitors > remainingHumans) {
+        this._triggerEnding(
+          'FINAL 03 — CASA TOMADA',
+          'Os Visitantes superaram os sobreviventes no último amanhecer.',
+          '12'
+        );
+      } else if (remainingHumans >= 1) {
+        this._triggerEnding(
+          'FINAL 01 — ESTABILIZAÇÃO SOLAR',
+          'Na manhã do oitavo dia, a luz solar atravessa as frestas sem queimar a madeira. Você e os sobreviventes abrem a porta juntos.',
+          '08'
+        );
+      } else {
+        this._triggerEnding(
+          'FINAL 02 — ISOLAMENTO NO PORÃO',
+          'A tempestade solar recuou, mas o silêncio dentro da casa é absoluto. Você sobreviveu completamente sozinho.',
+          '10'
+        );
+      }
+      return { done: true, ending: this.state.ending };
     }
+
+    this.state.day += 1;
+    this.startDayMorning();
+    return {
+      done: true,
+      dawnReport,
+      nextDay: this.state.day
+    };
   }
-  act(key, n) {
-    if (key === 'save') return this.saveWithKombucha()
-    if (n != null && !Number.isInteger(n)) throw Error('Índice inválido')
-    act(this.state, key, n)
-    this.persist()
-    return this.state
-  }
-  saveWithKombucha() {
-    const copy = structuredClone(this.state)
-    act(copy, 'save')
-    localStorage.setItem('vigilia.v2.manual', serialize(copy))
-    this.state = copy
-    this.persist()
-    return copy
-  }
-  inspectResident(residentId, toolId) {
-    const i =
-      typeof toolId === 'string'
-        ? tools.findIndex(
-            (t, j) =>
-              t.id === toolId ||
-              tests[j] === toolId ||
-              tests[j].replace('OLHAR ', '') === toolId
-          )
-        : toolId
-    if (!tests[i] || !Number.isInteger(i)) throw Error('Exame inválido')
-    if (this.state.choice !== residentId) this.act('pick', residentId)
-    return this.act('test', i)
-  }
-  decideResident(residentId, action) {
-    if (this.state.choice !== residentId) this.act('pick', residentId)
-    return this.act({ expel: 'out', eliminate: 'kill' }[action] ?? action)
-  }
-  advanceToNight() {
-    return this.act('door')
-  }
-  chooseDoorDialogue(optionIndex) {
-    return this.act('ask', optionIndex)
-  }
-  decideDoor(action) {
-    return this.act({ open: 'yes', refuse: 'no' }[action] ?? action)
-  }
-  resolveDawn() {
-    return this.act('next')
-  }
-  exportForensicJSON() {
-    if (!this.state) throw Error('Inicie uma partida')
-    const s = this.state
-    return JSON.stringify(
-      {
-        ...JSON.parse(serialize(s)),
-        phase: s.phase,
-        day: s.day,
-        log: s.log,
-        report:
-          s.phase === 'Final'
-            ? s.people.filter((p) => p.status !== 'ausente')
-            : undefined,
-      },
-      null,
-      2
-    )
-  }
-  importForensicJSON(payload) {
-    this.state = restore(
-      typeof payload === 'string' ? payload : JSON.stringify(payload)
-    )
-    this.persist()
-    return this.state
+
+  _triggerEnding(title, epilogue, trackPrefix) {
+    this.state.phase = 'FIM';
+    this.state.ending = { title, epilogue, trackPrefix };
   }
 }

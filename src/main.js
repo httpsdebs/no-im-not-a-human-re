@@ -1,609 +1,494 @@
-import {
-  GameEngine,
-  tests,
-  finding,
-  dailyClues,
-  notes,
-  endings,
-  rooms,
-  home,
-  visitor,
-  doorScene,
-  dialogue,
-  reading,
-} from './stateMachine.js'
-import { AudioEngine } from './audioManager.js'
-import { DitherRenderer } from './webglDither.js'
+// Ponto de Entrada Principal — Vigília Solar
+// Autoria: Deborah Silvério (httpsdebs)
 
-const game = new GameEngine(),
-  audio = new AudioEngine(),
-  view = new DitherRenderer()
-const $ = (id) => document.getElementById(id)
-const btn = (key, text, n = '', disabled = false, style = '') =>
-  `<button data-key="${key}" data-n="${n}" class="${style}" ${
-    disabled ? 'disabled' : ''
-  }>${text}</button>`
-const primary = (k, t) => btn(k, t, '', false, 'primary')
-const table = (rows) =>
-  '<table>' +
-  rows
-    .map(
-      (row) => '<tr>' + row.map((x) => '<td>' + x + '</td>').join('') + '</tr>'
-    )
-    .join('') +
-  '</table>'
-const scenes = {
-  menu: 'Menu',
-  intro: 'Boletim',
-  inspect: 'Exames',
-  killer: 'Confronto',
-  death: 'Morte',
-  day: 'Casa',
-  night: 'Porta',
-  kill: 'Eliminação',
-  pale: 'Aparição',
-  agents: 'Agentes',
-  cult: 'Coro',
-  guard: 'Patrulha',
-  credits: 'Relatório',
-}
-endings.forEach(([title], i) => (scenes['end' + i] = title))
-for (const [key, title] of Object.entries(scenes))
-  $('scene').add(new Option(title, key))
-let room = rooms[0],
-  peek = false,
-  victim = null,
-  question = null
-let menu = true,
-  timer
-let activeScene = 'menu',
-  initialized = false
-function sceneForDoor(p) {
-  const id = doorScene(p)
-  return (
-    {
-      special_pale_visitor: 'pale',
-      special_fema: 'agents',
-      special_cult: 'cult',
-      special_vigilante: 'guard',
-      night_peephole: 'night',
-    }[id] || id
-  )
-}
-$('sound').onclose = () =>
-  audio.setScene(activeScene, game.getState()?.day || 1)
-function unlockAudio() {
-  audio.unlock().catch(() => {})
-  if (initialized) return
-  initialized = true
-  audio.ready?.then(() => showTracks(audio.mapping()))
-}
-game.loadSave()
-view.init($('screen'))
-function aim(event) {
-  if (
-    event.isPrimary === false ||
-    event.target.closest('button,dialog,summary,input,select') ||
-    document.querySelector('dialog[open]')
-  )
-    return
-  const bounds = $('screen').getBoundingClientRect()
-  view.point(
-    (event.clientX - bounds.left) / Math.max(1, bounds.width),
-    (event.clientY - bounds.top) / Math.max(1, bounds.height)
-  )
-}
-for (const type of ['pointerdown', 'pointermove'])
-  document.addEventListener(type, aim, { passive: true })
-audio.setVolume(0.6)
-function animate(el, name) {
-  el.classList.remove('reveal', 'flip', 'stamp')
-  void el.offsetWidth
-  el.classList.add(name)
-}
-function occupants(s) {
-  const group = home(s)
-  return (
-    '<p>' +
-    (group.map((p) => p.name + ' (' + p.room + ')').join(' · ') ||
-      'A casa está vazia.') +
-    '</p>'
-  )
+import { DitherRenderer } from './webglDither.js';
+import { GameStateMachine } from './stateMachine.js';
+import { AudioEngine } from './audioManager.js';
+
+const canvas = document.getElementById('game-canvas');
+const renderer = new DitherRenderer(canvas);
+const game = new GameStateMachine(2026);
+const audio = new AudioEngine();
+
+// Elementos HUD e UI
+const hudDay = document.getElementById('hud-day');
+const hudPhase = document.getElementById('hud-phase');
+const hudRoom = document.getElementById('hud-room');
+const hudEnergy = document.getElementById('hud-energy');
+const hudSheltered = document.getElementById('hud-sheltered');
+const doorAlert = document.getElementById('door-alert');
+const interactPrompt = document.getElementById('interact-prompt');
+const interactText = document.getElementById('interact-text');
+
+const titleScreen = document.getElementById('title-screen');
+const dialogueBox = document.getElementById('dialogue-box');
+const speakerName = document.getElementById('speaker-name');
+const speakerRole = document.getElementById('speaker-role');
+const dialogueText = document.getElementById('dialogue-text');
+const dialogueChoices = document.getElementById('dialogue-choices');
+const dialogueActions = document.getElementById('dialogue-actions');
+const btnCloseDialogue = document.getElementById('btn-close-dialogue');
+
+const polaroidOverlay = document.getElementById('polaroid-overlay');
+const polaroidCard = document.getElementById('polaroid-card');
+const polaroidCanvas = document.getElementById('polaroid-canvas');
+const polaroidNotes = document.getElementById('polaroid-notes');
+
+const endingScreen = document.getElementById('ending-screen');
+const endingTitle = document.getElementById('ending-title');
+const endingEpilogue = document.getElementById('ending-epilogue');
+const endingStats = document.getElementById('ending-stats');
+
+const devDrawer = document.getElementById('dev-drawer');
+const devStateDump = document.getElementById('dev-state-dump');
+
+let typewriterTimer = null;
+let fullTextBuffer = '';
+
+function typeText(text, onDone = null) {
+  clearInterval(typewriterTimer);
+  fullTextBuffer = text;
+  dialogueText.textContent = '';
+  renderer.setSceneState({ isTalking: true });
+
+  let i = 0;
+  typewriterTimer = setInterval(() => {
+    i += 2;
+    dialogueText.textContent = fullTextBuffer.slice(0, i);
+    if (i >= fullTextBuffer.length) {
+      clearInterval(typewriterTimer);
+      renderer.setSceneState({ isTalking: false });
+      if (onDone) onDone();
+    }
+  }, 18);
 }
 
-const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-let typing
-function typeDialogue() {
-  clearInterval(typing)
-  const quote = $('panel').querySelector('blockquote:last-of-type')
-  if (!quote || reduced.matches) return
-  const text = quote.textContent
-  quote.setAttribute('aria-label', text)
-  const spoken = document.createElement('span'),
-    rest = document.createElement('span')
-  rest.style.visibility = 'hidden'
-  rest.textContent = text
-  quote.replaceChildren(spoken, rest)
-  let index = 0
-  const complete = () => {
-    clearInterval(typing)
-    quote.textContent = text
-    quote.onclick = null
+dialogueText.addEventListener('click', () => {
+  if (dialogueText.textContent.length < fullTextBuffer.length) {
+    clearInterval(typewriterTimer);
+    dialogueText.textContent = fullTextBuffer;
+    renderer.setSceneState({ isTalking: false });
   }
-  quote.onclick = complete
-  typing = setInterval(() => {
-    if (index % 8 === 0 && !document.hidden) audio.playSfx('beep')
-    index += 1
-    spoken.textContent = text.slice(0, index)
-    rest.textContent = text.slice(index)
-    if (index >= text.length) complete()
-  }, 21)
-}
+});
 
-function render(action = '') {
-  const s = game.getState(),
-    phase = menu ? 'Menu' : victim ? 'Morte' : s.phase
-  $('inspectFooter').hidden = menu
-  $('menuHeader').hidden = phase === 'Final'
-  $('menuHeader').dataset.key = phase === 'Final' ? '' : 'menu'
-  $('audioHeader').dataset.key = menu ? '' : 'audio'
-  $('inspectFooter').dataset.key = menu ? '' : 'inspect'
-  const p =
-    victim ||
-    (phase === 'Noite'
-      ? visitor(s)
-      : phase === 'Dia'
-      ? s.people[s.choice]
-      : null)
-  const i = phase === 'Dia' && p ? s.test : null
-  const mode = menu
-    ? 'menu'
-    : phase === 'Noite'
-    ? peek
-      ? 'peephole'
-      : 'door'
-    : phase === 'Manhã'
-    ? 'tv'
-    : phase === 'Final'
-    ? 'ending'
-    : victim
-    ? 'death'
-    : i === 5
-    ? 'aura'
-    : i != null
-    ? 'inspect'
-    : 'house'
-  let html = '',
-    scene = menu
-      ? 'menu'
-      : phase === 'Noite'
-      ? sceneForDoor(p)
-      : phase === 'Final'
-      ? 'end' + s.end
-      : phase === 'Manhã'
-      ? 'intro'
-      : victim
-      ? 'death'
-      : i != null
-      ? 'inspect'
-      : 'day'
-  activeScene = scene
-  if (phase === 'Dia' && p) room = p.room
-  $('meter').textContent = menu
-    ? ''
-    : `DIA ${s.day}/7 · ${phase.toUpperCase()} · Energia ${'●'.repeat(
-        s.energy
-      )}${'○'.repeat(Math.max(0, 4 - s.energy))} · Abrigados ${home(s).length}`
-  document.body.dataset.mode = mode
-  if (menu) {
-    html =
-      '<h1>Vigília <br><em>Solar</em></h1>' +
-      primary('new', 'Iniciar vigília') +
-      btn('continue', 'Continuar', '', !s) +
-      btn('audio', 'Pasta de trilha')
-  } else if (victim) {
-    html =
-      '<h2>' +
-      victim.name +
-      '</h2><blockquote>' +
-      s.log[0] +
-      '</blockquote>' +
-      primary('dismiss', 'Baixar a arma')
-  } else if (phase === 'Manhã') {
-    html =
-      '<h2>' +
-      dailyClues[s.day - 1] +
-      '</h2><blockquote>“' +
-      notes[s.day - 1] +
-      '”</blockquote><p>O calor também altera exames humanos. Compare pistas antes de agir.</p>' +
-      occupants(s) +
-      s.verdicts
-        .filter((v) => v.day === s.day - 1)
-        .map(
-          (v) =>
-            '<p>' +
-            v.name +
-            (v.visitor
-              ? ' · Espasmos confirmados. Visitante.'
-              : ' · Três sacos mortuários. Humano inocente.') +
-            '</p>'
-        )
-        .join('') +
-      primary('start', 'Entrar na casa')
-  } else if (phase === 'Dia' && p) {
-    const d = dialogue(p, true)
-    html =
-      '<h2>' +
-      p.name +
-      ' · ' +
-      p.room +
-      '</h2><div class="row">' +
-      d.questions.map((t, j) => btn('talk', t, j, question === j)).join('') +
-      '</div>' +
-      '<blockquote>“' +
-      (question == null ? d.intro : d.replies[question]) +
-      '”</blockquote>' +
-      '<p>Exame · 1 energia. Releitura gratuita.</p><div class="grid">' +
-      tests
-        .map((name, j) =>
-          btn(
-            'test',
-            (j === 2 ? 'Olhar mãos / unhas' : name) +
-              (p.seen.includes(j) ? ' ✓' : ''),
-            j,
-            !s.energy && !p.seen.includes(j),
-            j === i ? 'primary' : ''
-          )
-        )
-        .join('') +
-      '</div>' +
-      (i != null
-        ? '<p><b>' +
-          finding(p, i) +
-          '</b></p><blockquote>“' +
-          reading(p, i) +
-          '”</blockquote>'
-        : '<p>Escolha uma leitura.</p>') +
-      '<div class="row">' +
-      btn('keep', 'Manter na casa') +
-      btn('out', 'Expulsar') +
-      btn('kill', 'Eliminar', '', false, 'danger') +
-      '</div>' +
-      btn('door', 'Trancar portas / Anoitecer')
-  } else if (phase === 'Dia') {
-    const group = home(s)
-    const residents = group.filter((a) => a.room === room)
-    html =
-      '<h2>' +
-      room +
-      '</h2><div class="grid">' +
-      rooms
-        .map((r, j) =>
-          btn(
-            'room',
-            r + ' · ' + group.filter((a) => a.room === r).length,
-            j,
-            r === room
-          )
-        )
-        .join('') +
-      '</div>' +
-      '<p>Café e Kombucha na cozinha. Ração no corredor. Compare os sinais antes de decidir.</p>' +
-      (residents.length
-        ? '<div class="row">' +
-          residents
-            .map((a) => btn('pick', 'Falar com ' + a.name, a.id))
-            .join('') +
-          '</div>'
-        : '<p>Ninguém aqui.</p>') +
-      (room === 'Cozinha'
-        ? btn(
-            'coffee',
-            s.coffee ? 'Café · +1 energia' : 'Café consumido',
-            '',
-            !s.coffee || s.energy >= 4
-          ) + btn('save', 'Salvar · Kombucha ' + s.stock, '', !s.stock)
-        : '') +
-      (room === 'Corredor' && s.cat
-        ? btn(
-            'feed',
-            s.shield ? 'Gato de vigia' : 'Ração · ' + s.food,
-            '',
-            s.shield || !s.food
-          )
-        : '') +
-      primary('door', 'Trancar portas / Anoitecer')
-  } else if (phase === 'Noite' && !peek) {
-    html = '<h2>TOC. TOC. TOC.</h2>' + primary('peek', 'Olhar pelo olho mágico')
-  } else if (phase === 'Noite') {
-    const d = dialogue(p)
-    html =
-      '<h2>' +
-      p.name +
-      '</h2><blockquote>“' +
-      d.intro +
-      '”</blockquote>' +
-      d.questions
-        .map((t, j) => btn('ask', t, j, s.asked.includes(j)))
-        .join('') +
-      (s.talk == null
-        ? ''
-        : '<blockquote>“' + d.replies[s.talk] + '”</blockquote>') +
-      (scene === 'guard' && s.asked.length === 2
-        ? '<p>O Vigilante ilumina seus olhos, mãos e dentes. ' +
-          (s.errors >= 2
-            ? 'Ele encontra o sangue. A arma continua apontada.'
-            : 'Ele baixa a lanterna.') +
-          '</p>'
-        : '') +
-      (s.asked.length < 2
-        ? '<p>Faça as duas perguntas antes de decidir.</p>'
-        : '<div class="row">' +
-          primary(
-            'yes',
-            scene === 'agents' && home(s).length
-              ? 'Abrir a porta · Entregar ' + home(s)[0].name
-              : 'Abrir a porta'
-          ) +
-          btn('no', 'Recusar entrada') +
-          '</div>')
-  } else if (phase === 'Madrugada') {
-    html =
-      '<h2>Madrugada</h2><p>' +
-      s.news +
-      '</p>' +
-      occupants(s) +
-      primary(
-        'next',
-        s.result === null ? 'Ouvir próximo boletim' : 'Conhecer desfecho'
-      )
+function syncHud() {
+  const s = game.state;
+  hudDay.textContent = `DIA 0${s.day} / 07`;
+  hudPhase.textContent = s.phase;
+  hudRoom.textContent = renderer.sceneState.room.toUpperCase();
+  hudEnergy.textContent = `ENERGIA: ${'●'.repeat(s.energy)}${'○'.repeat(Math.max(0, 3 - s.energy))}`;
+  hudSheltered.textContent = `ABRIGADOS: ${s.sheltered.length}`;
+
+  renderer.setSceneState({
+    hasCat: s.hasCat,
+    catFed: s.catFedToday,
+    kombuchaReady: s.kombuchaAvailable,
+    coffeeReady: !s.coffeeUsedToday,
+    doorKnocking: s.phase === 'NOITE' && Boolean(s.currentDoorVisitor),
+    shelteredList: s.sheltered,
+    paranoia: Math.min(1, 0.12 + s.day * 0.08 + s.innocentKills * 0.18)
+  });
+
+  if (s.phase === 'NOITE' && s.currentDoorVisitor && renderer.sceneState.mode === 'explore') {
+    doorAlert.classList.remove('hidden');
   } else {
-    html =
-      '<h2>' +
-      endings[s.end][0] +
-      '</h2><blockquote>' +
-      endings[s.end][1] +
-      '</blockquote>' +
-      btn('report', 'Relatório e créditos') +
-      primary('menu', 'Tela inicial')
-    $('report').innerHTML =
-      table(
-        s.people
-          .filter((a) => a.status !== 'ausente')
-          .map((a) => [a.name, a.v ? 'Visitante' : 'Humano', a.status])
-      ) + s.log.map((line) => '<p>' + line + '</p>').join('')
+    doorAlert.classList.add('hidden');
   }
-  if (!menu && !victim && phase === 'Dia' && !p && s.log.length)
-    html +=
-      '<details><summary>' +
-      s.log[0] +
-      '</summary>' +
-      s.log.map((line) => '<p>' + line + '</p>').join('') +
-      '</details>'
-  document.querySelectorAll('main > .supply').forEach((el) => el.remove())
-  $('panel').innerHTML =
-    html + (game.storageError ? '<p>Falha ao salvar. Exporte o JSON.</p>' : '')
-  typeDialogue()
-  document.body.classList.toggle('speaking', !!p && mode !== 'door')
-  if (!reduced.matches && (mode === 'door' || action === 'kill')) {
-    view.triggerKnockShake(action === 'kill')
-  }
-  const paranoia = menu ? 0 : Math.min(1, (s.day - 1 + s.errors) / 7)
-  view.renderPortrait(mode === 'door' ? null : p || null, {
-    mode,
-    zoomTarget: i,
-    paranoia,
-    room: p?.room || room,
-    cat: s?.cat,
-    end: s?.end,
-    day: s?.day || 1,
-  })
-  $('panel').scrollTop = 0
-  for (const k of ['save', 'coffee', 'feed']) {
-    const item = $('panel').querySelector('[data-key=' + k + ']')
-    if (item) {
-      item.classList.add('supply')
-      document.querySelector('main').append(item)
-    }
-  }
-  $('frame').classList.remove('back')
-  $('turnPhoto').setAttribute('aria-pressed', 'false')
-  $('turnPhoto').textContent = 'Virar fotografia'
-  $('annotation').textContent =
-    mode === 'aura' ? p.name + ' · Dia ' + s.day + ' — ' + finding(p, 5) : ''
-  $('frame').classList.toggle('photo', mode === 'aura')
-  clearTimeout(timer)
-  audio.setDoorClosed(phase === 'Noite')
-  audio.setParanoia(paranoia)
-  audio.setScene(scene, s?.day || 1)
-  if (action === 'kill') {
-    audio.playSfx('shot')
-    if (!reduced.matches) view.triggerAuraFlash()
-    audio.setScene('kill', s.day)
-    timer = setTimeout(() => audio.setScene(scene, s.day), 2400)
-  }
-  if (phase === 'Manhã') {
-    audio.playSfx('static')
-    audio.playSfx('beep')
-  }
-  if (['coffee', 'save', 'feed'].includes(action)) audio.playSfx('beep')
-  if (action === 'peek') animate($('frame'), 'reveal')
-  if (mode === 'door') {
-    animate($('panel'), 'stamp')
-    audio.playSfx('knock')
-  }
-  if (action === 'test') {
-    $('frame').classList.remove('reveal', 'flip')
-    if (i !== 5) audio.playSfx('snap')
-    if (i === 5) {
-      animate($('frame'), 'flip')
-      view.triggerAuraFlash()
-      audio.playSfx('flash')
-    }
-  }
-  if (['out', 'keep', 'kill', 'yes', 'no'].includes(action))
-    animate($('panel'), 'stamp')
+
+  devStateDump.textContent = JSON.stringify({
+    seed: game.seed,
+    day: s.day,
+    phase: s.phase,
+    energy: s.energy,
+    playerPos: { x: Number(renderer.player.x.toFixed(2)), y: Number(renderer.player.y.toFixed(2)) },
+    sheltered: s.sheltered.map((n) => ({ name: n.name, isVisitor: n.isVisitor }))
+  }, null, 2);
 }
-function inspect() {
-  const s = game.getState()
-  $('seed').value = s?.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]
-  $('stats').innerHTML =
-    '<p>' +
-    (s
-      ? 'Semente ' + s.seed + ' · RNG ' + s.rng + ' · ' + s.phase
-      : 'Partida ainda não iniciada') +
-    '</p><p>Manhã → Dia → Noite → Madrugada<br>↑____________________↵ ou Final<br>Noite → Desfecho especial</p><p>Civil sorteado · 38% de chance de ser Visitante. Cada sinal elegível tem 75% de chance antes da garantia de ao menos um sinal. Nos humanos, as condições pessoais podem confundir a leitura.</p>' +
-    table([
-      ['Região', 'Possível confusão', 'Elegível'],
-      ...tests.map((t, j) => [
-        t,
-        ['Dentadura', 'Cansaço', 'Graxa', 'Atrito', 'Poeira', 'Granulação'][j],
-        '75%',
-      ]),
-    ])
-  $('inspector').querySelector('[data-key=export]').disabled = !s
-  $('inspector').querySelector('output').textContent = ''
-  $('inspector').showModal()
+
+function enterExploreMode() {
+  dialogueBox.classList.add('hidden');
+  polaroidOverlay.classList.add('hidden');
+  btnCloseDialogue.classList.add('hidden');
+  renderer.setSceneState({
+    mode: 'explore',
+    character: null,
+    zoomTarget: null
+  });
+  audio.setDoorClosed(true);
+  syncHud();
 }
-function error(message) {
-  const out = document.querySelector('dialog[open] output')
-  if (out) out.textContent = message
-  else alert(message)
+
+function openMorningBroadcast() {
+  const bc = game.getDailyBroadcast();
+  dialogueBox.classList.remove('hidden');
+  btnCloseDialogue.classList.add('hidden');
+  speakerName.textContent = 'TRANSMISSÃO DE EMERGÊNCIA';
+  speakerRole.textContent = `DIA 0${game.state.day}`;
+  dialogueChoices.innerHTML = '';
+  dialogueActions.innerHTML = '';
+
+  renderer.setSceneState({ mode: 'dialogue', character: null, zoomTarget: null });
+  audio.setScene('day_house', game.state.day);
+  typeText(bc.text);
+
+  const btnWalk = document.createElement('button');
+  btnWalk.type = 'button';
+  btnWalk.className = 'action-btn action-btn-primary';
+  btnWalk.textContent = 'LEVANTAR E ANDAR PELA CASA (SETAS / WASD)';
+  btnWalk.onclick = () => {
+    game.enterDayExploration();
+    enterExploreMode();
+  };
+  dialogueActions.appendChild(btnWalk);
+  syncHud();
 }
-document.addEventListener('click', (e) => {
-  const b = e.target.closest('button')
-  if (!b) return
-  const k = b.dataset.key,
-    n = b.dataset.n ? Number(b.dataset.n) : undefined
-  try {
-    if (k === 'close') return b.closest('dialog').close()
-    if (k === 'inspect') return inspect()
-    if (k === 'export') {
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(
-        new Blob([game.exportForensicJSON()], { type: 'application/json' })
-      )
-      a.download = 'vigilia.json'
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-      return
-    }
-    unlockAudio()
-    if (k === 'flip') {
-      $('frame').classList.remove('flip')
-      const back = $('frame').classList.toggle('back')
-      b.setAttribute('aria-pressed', String(back))
-      b.textContent = back ? 'Ver fotografia' : 'Virar fotografia'
-      audio.playSfx('click')
-      return
-    }
-    if (k === 'audio') return $('sound').showModal()
-    if (k === 'mute' || k === 'muteHUD') {
-      const muted = audio.toggleMute()
-      $('muteHUD').textContent = muted ? 'Som: OFF' : 'Som: ON'
-      document.querySelector('[data-key=mute]').textContent = muted
-        ? 'Ativar som'
-        : 'Silenciar'
-      return
-    }
-    if (k === 'preview') {
-      audio.setScene($('scene').value, game.getState()?.day || 1)
-      return error('Prévia · ' + scenes[$('scene').value])
-    }
-    if (k === 'video' || k === 'remove') {
-      const id = $('link').value.trim()
-      if (k === 'video' && !id) return error('Informe um link ou ID.')
-      return error(
-        audio.setYoutubeTrack($('scene').value, k === 'remove' ? '' : id)
-          ? k === 'remove'
-            ? 'Vínculo removido.'
-            : 'Vídeo vinculado.'
-          : 'Endereço inválido.'
-      )
-    }
-    if (k === 'report') {
-      clearTimeout(timer)
-      $('credits').showModal()
-      audio.setScene('credits', game.getState().day)
-      animate($('report'), 'flip')
-      return
-    }
-    audio.playSfx('click')
-    if (k !== 'ask') peek = k === 'peek'
-    if (k !== 'test') question = null
-    if (k === 'room') room = rooms[n]
-    else if (k === 'talk') question = n
-    else if (k === 'peek') peek = true
-    else if (k === 'dismiss') victim = null
-    else if (k === 'menu') {
-      menu = true
-      victim = null
-    } else if (['new', 'continue', 'seed', 'manual'].includes(k)) {
-      if (k === 'seed' && !$('seed').reportValidity()) return
-      if (k === 'manual' && !game.loadSave(true))
-        return error('Nenhum registro manual disponível.')
-      if (k === 'new' || k === 'seed')
-        game.newGame(k === 'seed' ? Number($('seed').value) : undefined)
-      $('inspector').close()
-      menu = false
-      victim = null
-      room = rooms[0]
+
+function openNpcInspection(npc) {
+  dialogueBox.classList.remove('hidden');
+  btnCloseDialogue.classList.remove('hidden');
+  speakerName.textContent = npc.name.toUpperCase();
+  speakerRole.textContent = `${npc.role.toUpperCase()} · ABRIGADO`;
+  dialogueChoices.innerHTML = '';
+  dialogueActions.innerHTML = '';
+
+  renderer.setSceneState({ mode: 'dialogue', character: npc, zoomTarget: null });
+  audio.setScene('inspection_closeup', game.state.day);
+  typeText(npc.houseLine || 'Estou aguardando suas ordens aqui dentro.');
+
+  // Botões dos 6 exames físicos
+  for (const tool of game.getInspectionTools()) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'action-btn';
+    const doneTag = npc.inspected?.[tool.id] ? ` [${npc.inspected[tool.id]}]` : '';
+    btn.textContent = `${tool.label} (-1)${doneTag}`;
+    btn.disabled = game.state.energy <= 0;
+    btn.onclick = () => {
+      const res = game.inspectNpc(npc.id, tool.id);
+      if (!res.ok) {
+        typeText(res.msg);
+        return;
+      }
+      if (tool.id === 'aura') {
+        audio.playSfx('camera_flash');
+        renderer.triggerAuraFlash();
+        renderer.setSceneState({ mode: 'aura', character: npc, zoomTarget: 'aura' });
+        showPolaroid(npc, res.positive, res.msg);
+      } else {
+        audio.playSfx('click');
+        renderer.setSceneState({ mode: 'inspect', character: npc, zoomTarget: res.zoom });
+      }
+      typeText(res.msg);
+      openNpcInspectionButtonsOnly(npc);
+      syncHud();
+    };
+    dialogueChoices.appendChild(btn);
+  }
+
+  openNpcInspectionButtonsOnly(npc);
+  syncHud();
+}
+
+function openNpcInspectionButtonsOnly(npc) {
+  dialogueActions.innerHTML = '';
+
+  const btnKeep = document.createElement('button');
+  btnKeep.type = 'button';
+  btnKeep.className = 'action-btn action-btn-primary';
+  btnKeep.textContent = 'MANTER NA CASA [ESC]';
+  btnKeep.onclick = () => enterExploreMode();
+
+  const btnExpel = document.createElement('button');
+  btnExpel.type = 'button';
+  btnExpel.className = 'action-btn';
+  btnExpel.textContent = 'EXPULSAR DA CASA';
+  btnExpel.onclick = () => {
+    const msg = game.expelNpc(npc.id);
+    audio.playSfx('knock');
+    enterExploreMode();
+    if (msg) showQuickNotice(msg);
+  };
+
+  const btnShoot = document.createElement('button');
+  btnShoot.type = 'button';
+  btnShoot.className = 'action-btn action-btn-danger';
+  btnShoot.textContent = 'ELIMINAR (ARMA)';
+  btnShoot.onclick = () => {
+    const res = game.eliminateNpc(npc.id);
+    audio.playSfx('gunshot');
+    renderer.triggerGunFlash();
+    enterExploreMode();
+    if (res) showQuickNotice(res.msg);
+  };
+
+  dialogueActions.append(btnKeep, btnExpel, btnShoot);
+}
+
+function showPolaroid(npc, isPositive, notes) {
+  polaroidOverlay.classList.remove('hidden');
+  polaroidCard.classList.remove('flipped');
+  polaroidNotes.textContent = notes;
+  const pCtx = polaroidCanvas.getContext('2d');
+  pCtx.fillStyle = '#0c1f1a';
+  pCtx.fillRect(0, 0, 200, 200);
+  const portrait = renderer._getSculptedPortraitCanvas(npc, 0);
+  pCtx.filter = 'invert(1) contrast(1.4)';
+  pCtx.drawImage(portrait, 10, 0, 180, 200);
+  pCtx.filter = 'none';
+  if (isPositive) {
+    pCtx.fillStyle = '#070807';
+    pCtx.fillRect(68, 72, 64, 58);
+  }
+}
+
+function showQuickNotice(text) {
+  dialogueBox.classList.remove('hidden');
+  btnCloseDialogue.classList.remove('hidden');
+  speakerName.textContent = 'REGISTRO DA CASA';
+  speakerRole.textContent = `DIA 0${game.state.day}`;
+  dialogueChoices.innerHTML = '';
+  dialogueActions.innerHTML = '';
+  typeText(text);
+
+  const btnOk = document.createElement('button');
+  btnOk.type = 'button';
+  btnOk.className = 'action-btn action-btn-primary';
+  btnOk.textContent = 'CONTINUAR ANDANDO [ESC]';
+  btnOk.onclick = () => enterExploreMode();
+  dialogueActions.appendChild(btnOk);
+  syncHud();
+}
+
+function beginNightPhase() {
+  const first = game.startNight();
+  audio.playSfx('knock');
+  renderer.triggerKnockShake();
+  audio.setScene('night_peephole', game.state.day);
+  enterExploreMode();
+  if (first) {
+    showQuickNotice('ANOITECEU. Alguém está batendo na porta principal (TOC TOC TOC). Caminhe pelo corredor até a porta à direita e aperte ESPAÇO para olhar pelo olho mágico.');
+  }
+}
+
+function openPeepholeDoor() {
+  const v = game.state.currentDoorVisitor;
+  if (!v) return;
+
+  dialogueBox.classList.remove('hidden');
+  btnCloseDialogue.classList.remove('hidden');
+  speakerName.textContent = `${v.name.toUpperCase()} (LADO DE FORA)`;
+  speakerRole.textContent = 'OLHO MÁGICO';
+  dialogueChoices.innerHTML = '';
+  dialogueActions.innerHTML = '';
+
+  renderer.setSceneState({ mode: 'peephole', character: v, zoomTarget: null });
+  audio.setDoorClosed(false);
+  typeText(`"${v.knockText}"`);
+
+  (v.questions || []).forEach((item, idx) => {
+    const qBtn = document.createElement('button');
+    qBtn.type = 'button';
+    qBtn.className = 'action-btn';
+    qBtn.textContent = `PERGUNTA ${idx + 1}: ${item.q}`;
+    qBtn.onclick = () => {
+      qBtn.disabled = true;
+      typeText(`"${item.a}"`);
+    };
+    dialogueChoices.appendChild(qBtn);
+  });
+
+  const btnOpen = document.createElement('button');
+  btnOpen.type = 'button';
+  btnOpen.className = 'action-btn action-btn-primary';
+  btnOpen.textContent = v.faction === 'fema' ? 'ENTREGAR ABRIGADO' : 'ABRIR A PORTA';
+  btnOpen.onclick = () => handleDoorChoice(true);
+
+  const btnRefuse = document.createElement('button');
+  btnRefuse.type = 'button';
+  btnRefuse.className = 'action-btn action-btn-danger';
+  btnRefuse.textContent = 'RECUSAR ENTRADA';
+  btnRefuse.onclick = () => handleDoorChoice(false);
+
+  dialogueActions.append(btnOpen, btnRefuse);
+  syncHud();
+}
+
+function handleDoorChoice(accept) {
+  const res = game.resolveDoorDecision(accept);
+  if (res.ending) {
+    showEnding(res.ending);
+    return;
+  }
+  if (!res.done && res.nextVisitor) {
+    audio.playSfx('knock');
+    renderer.triggerKnockShake();
+    openPeepholeDoor();
+    typeText(`${res.feedback} Nova batida na porta: "${res.nextVisitor.knockText}"`);
+    return;
+  }
+  if (res.dawnReport) {
+    openMorningBroadcast();
+    typeText(`${res.dawnReport}\n\n${game.getDailyBroadcast().text}`);
+  }
+}
+
+function showEnding(ending) {
+  dialogueBox.classList.add('hidden');
+  endingScreen.classList.remove('hidden');
+  endingTitle.textContent = ending.title;
+  endingEpilogue.textContent = ending.epilogue;
+  endingStats.textContent = `Dias sobrevividos: ${game.state.day}/7 · Sobreviventes abrigados: ${game.state.sheltered.length} · Visitantes eliminados: ${game.state.visitorsEliminated} · Inocentes executados: ${game.state.innocentKills}`;
+  renderer.setSceneState({ mode: 'ending', character: null });
+  audio.setScene(`ending_${ending.trackPrefix}`, game.state.day);
+  syncHud();
+}
+
+function triggerCurrentInteraction() {
+  if (renderer.sceneState.mode !== 'explore') return;
+  const target = renderer.activeInteractable;
+  if (!target) return;
+
+  audio.playSfx('click');
+  if (target.type === 'tv') {
+    if (game.state.phase === 'MANHÃ') {
+      openMorningBroadcast();
     } else {
-      if (k === 'kill') victim = game.getState().people[game.getState().choice]
-      game.act(k, n)
+      showQuickNotice(`${game.getDailyBroadcast().text}\n\nDeseja trancar todas as janelas e encerrar o dia para aguardar a noite?`, true);
+      const btnNight = document.createElement('button');
+      btnNight.type = 'button';
+      btnNight.className = 'action-btn action-btn-danger';
+      btnNight.textContent = 'ANOITECER / TRANCAR PORTAS';
+      btnNight.onclick = () => beginNightPhase();
+      dialogueActions.appendChild(btnNight);
     }
-    render(k)
-    if (k !== 'ask') window.scrollTo(0, 0)
-  } catch (err) {
-    error(err.message)
+  } else if (target.type === 'door') {
+    if (game.state.phase === 'NOITE' && game.state.currentDoorVisitor) {
+      openPeepholeDoor();
+    } else if (game.state.phase === 'DIA') {
+      showQuickNotice('O sol ainda queima lá fora. Deseja trancar a porta e avançar para a noite?');
+      const btnNight = document.createElement('button');
+      btnNight.type = 'button';
+      btnNight.className = 'action-btn action-btn-danger';
+      btnNight.textContent = 'ANOITECER AGORA';
+      btnNight.onclick = () => beginNightPhase();
+      dialogueActions.appendChild(btnNight);
+    } else {
+      showQuickNotice('A porta está trancada com tábuas e ferrolhos.');
+    }
+  } else if (target.type === 'coffee') {
+    const res = game.drinkCoffee();
+    showQuickNotice(res.msg);
+  } else if (target.type === 'kombucha') {
+    const res = game.useKombuchaSave();
+    showQuickNotice(res.msg);
+  } else if (target.type === 'cat') {
+    const res = game.feedCat();
+    showQuickNotice(res.msg);
+  } else if (target.type === 'npc' && target.npc) {
+    openNpcInspection(target.npc);
   }
-})
-$('volume').oninput = (e) => audio.setVolume(e.target.value / 100)
-$('files').onchange = $('folder').onchange = (e) => {
-  showTracks(audio.loadLocalFolder(e.target.files))
 }
-function showTracks(map) {
-  $('tracks').replaceChildren()
-  for (const [key, list] of Object.entries(map)) {
-    const row = document.createElement('div')
-    row.textContent = scenes[key] + ' · ' + (list.join(', ') || 'Sintetizado')
-    $('tracks').append(row)
-  }
-}
-$('import').onchange = async (e) => {
-  const file = e.target.files[0]
-  if (!file) return
-  try {
-    unlockAudio()
-    game.importForensicJSON(await file.text())
-    menu = false
-    victim = null
-    peek = false
-    room = rooms[0]
-    question = null
-    $('inspector').close()
-    render()
-  } catch {
-    error('Arquivo de partida inválido.')
-  }
-  e.target.value = ''
-}
-$('credits').onclose = () =>
-  audio.setScene('end' + game.getState().end, game.getState().day)
 
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'F2' || e.repeat) return
-  e.preventDefault()
-  if ($('inspector').open) $('inspector').close()
-  else if (!document.querySelector('dialog[open]')) inspect()
-})
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    view.pause()
-    audio.pause()
+// Callbacks do motor 2.5D
+renderer.onRoomChange = () => syncHud();
+renderer.onStepSound = () => audio.playSfx('click');
+renderer.onInteractTargetChange = (target) => {
+  if (target && renderer.sceneState.mode === 'explore') {
+    interactText.textContent = `[ ESPAÇO / E ] ${target.label}`;
+    interactPrompt.classList.remove('hidden');
   } else {
-    view.resume()
-    audio.resume()
+    interactPrompt.classList.add('hidden');
   }
-})
-render()
+};
+
+// Teclado: Setas, WASD, Espaço/E, ESC e F2
+window.addEventListener('keydown', (e) => {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+    e.preventDefault();
+  }
+  renderer.setKeyState(e.code, true);
+
+  if (e.code === 'Space' || e.code === 'KeyE') {
+    triggerCurrentInteraction();
+  } else if (e.code === 'Escape' && renderer.sceneState.mode !== 'explore' && !titleScreen.classList.contains('hidden') === false) {
+    if (game.state.phase !== 'FIM') enterExploreMode();
+  } else if (e.code === 'F2') {
+    devDrawer.classList.toggle('hidden');
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  renderer.setKeyState(e.code, false);
+});
+
+// Botões visuais de navegação (para clique ou toque no celular)
+document.querySelectorAll('.nav-key').forEach((btn) => {
+  const code = btn.dataset.key;
+  const press = () => {
+    btn.classList.add('active');
+    if (code === 'Space') triggerCurrentInteraction();
+    else renderer.setKeyState(code, true);
+  };
+  const release = () => {
+    btn.classList.remove('active');
+    renderer.setKeyState(code, false);
+  };
+  btn.addEventListener('pointerdown', press);
+  btn.addEventListener('pointerup', release);
+  btn.addEventListener('pointerleave', release);
+});
+
+// Botões de interface
+document.getElementById('btn-start-game').addEventListener('click', async () => {
+  await audio.unlock();
+  titleScreen.classList.add('hidden');
+  game.reset(game.seed);
+  openMorningBroadcast();
+});
+
+document.getElementById('btn-load-manual').addEventListener('click', async () => {
+  await audio.unlock();
+  if (game.loadManualSave()) {
+    titleScreen.classList.add('hidden');
+    enterExploreMode();
+    showQuickNotice('Registro manual da Kombucha restaurado.');
+  } else {
+    alert('Nenhum registro manual salvo encontrado.');
+  }
+});
+
+document.getElementById('btn-restart').addEventListener('click', () => {
+  endingScreen.classList.add('hidden');
+  game.reset(game.seed + 1);
+  openMorningBroadcast();
+});
+
+btnCloseDialogue.addEventListener('click', () => enterExploreMode());
+
+polaroidCard.addEventListener('click', () => polaroidCard.classList.toggle('flipped'));
+document.getElementById('btn-close-polaroid').addEventListener('click', () => {
+  polaroidOverlay.classList.add('hidden');
+});
+
+document.getElementById('trilha-folder-input').addEventListener('change', async (e) => {
+  await audio.unlock();
+  const count = audio.loadLocalFolder(e.target.files);
+  if (count > 0) showQuickNotice(`${count} faixas locais carregadas na trilha sonora.`);
+});
+
+document.getElementById('btn-mute').addEventListener('click', async (e) => {
+  await audio.unlock();
+  const muted = audio.toggleMute();
+  e.target.textContent = muted ? 'SOM: OFF' : 'SOM: ON';
+});
+
+document.getElementById('btn-dev').addEventListener('click', () => devDrawer.classList.toggle('hidden'));
+document.getElementById('btn-close-dev').addEventListener('click', () => devDrawer.classList.add('hidden'));
+document.getElementById('btn-dev-apply-seed').addEventListener('click', () => {
+  const val = Number(document.getElementById('dev-seed-input').value) || 2026;
+  game.reset(val);
+  openMorningBroadcast();
+});
+document.getElementById('btn-dev-next-night').addEventListener('click', () => beginNightPhase());
+
+syncHud();
