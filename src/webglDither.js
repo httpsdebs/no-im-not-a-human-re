@@ -1,37 +1,190 @@
-export const LOW_RES_W = 360
-export const LOW_RES_H = 202
-export const STOP_MOTION_FPS = 11 // ~90.9ms por quadro discreto
+// Motor Gráfico WebGL2 + Arte Anatômica Claro-Escuro (480x270) + Stop-Motion 11 FPS
+// Autoria: Deborah Silvério (httpsdebs)
 
-// Gerador determinístico por seed para traços faciais, hachuras e tremor
+export const LOW_RES_W = 480;
+export const LOW_RES_H = 270;
+export const STOP_MOTION_FPS = 11;
+
 function mulberry32(seed) {
-  let a = seed >>> 0
+  let a = (Number(seed) || 1337) >>> 0;
   return function () {
-    a |= 0
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
-const vertex = `#version 300 es
-out vec2 uv;
-void main(){
- vec2 p=vec2(gl_VertexID==1?2.:0.,gl_VertexID==2?2.:0.);
- uv=vec2(p.x,1.-p.y);
- gl_Position=vec4(p*2.-1.,0.,1.);
-}`
-const fragment = `#version 300 es
-precision highp float;
-in vec2 uv;
-uniform sampler2D picture;
-uniform vec4 scene;
-uniform vec4 lens;
-out vec4 pixel;
-uniform float exam;
-uniform vec2 offset;
-uniform bool portrait;
-vec2 sampleUV(vec2 st){return portrait ? vec2(1.-st.y,st.x) : st;}
+export class DitherRenderer {
+  constructor(canvas = null) {
+    this.canvas = null;
+    this.gl = null;
+    this.program = null;
+    this.texture = null;
+
+    this.offscreen = document.createElement('canvas');
+    this.offscreen.width = LOW_RES_W;
+    this.offscreen.height = LOW_RES_H;
+    this.ctx2d = this.offscreen.getContext('2d', { alpha: false });
+    this.ctx2d.imageSmoothingEnabled = false;
+
+    this.pointer = { x: 0.5, y: 0.48, targetX: 0.5, targetY: 0.48 };
+    this.stopMotionStep = 0;
+    this.lastStepTime = 0;
+    this.shakeAmount = 0;
+    this.flashAmount = 0;
+    this.gunFlashAmount = 0;
+    this.paused = false;
+    this.rafId = null;
+    this._eventsBound = false;
+
+    this.sceneState = {
+      mode: 'menu', // 'menu' | 'morning_tv' | 'house' | 'inspect' | 'peephole' | 'aura' | 'ending'
+      room: 'Sala',
+      character: null,
+      zoomTarget: null, // 'mouth' | 'eyes' | 'hands' | 'armpits' | 'ears' | 'aura'
+      paranoia: 0.15,
+      hasCat: false,
+      kombuchaReady: true,
+      isTalking: false,
+      day: 1,
+      endingId: null
+    };
+
+    if (canvas) {
+      this.init(canvas);
+    }
+  }
+
+  init(canvas) {
+    if (!canvas) return;
+    this.canvas = canvas;
+    this.gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: false });
+    this._setupWebGL();
+    this._bindEvents();
+    this.resize();
+    if (!this.rafId) {
+      this._loop(performance.now());
+    }
+  }
+
+  _bindEvents() {
+    if (this._eventsBound) return;
+    this._eventsBound = true;
+
+    window.addEventListener('resize', () => this.resize());
+    window.addEventListener('pointermove', (e) => {
+      this.pointer.targetX = e.clientX / Math.max(1, window.innerWidth);
+      this.pointer.targetY = e.clientY / Math.max(1, window.innerHeight);
+    }, { passive: true });
+    window.addEventListener('pointerdown', (e) => {
+      this.pointer.targetX = e.clientX / Math.max(1, window.innerWidth);
+      this.pointer.targetY = e.clientY / Math.max(1, window.innerHeight);
+    }, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+      this.paused = document.hidden;
+    });
+  }
+
+  resize() {
+    if (!this.canvas || !this.gl) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.canvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+    this.canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+    this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+  }
+
+  // Contratos compatíveis com múltiplas chamadas do main.js
+  setSceneState(nextState = {}) {
+    Object.assign(this.sceneState, nextState);
+  }
+
+  renderPortrait(characterData, viewOptions = {}) {
+    this.sceneState.character = characterData || null;
+    if (viewOptions && typeof viewOptions === 'object') {
+      Object.assign(this.sceneState, viewOptions);
+    }
+  }
+
+  setCharacter(characterData) {
+    this.sceneState.character = characterData || null;
+  }
+
+  setMode(mode) {
+    this.sceneState.mode = mode;
+  }
+
+  setZoomTarget(zoomTarget) {
+    this.sceneState.zoomTarget = zoomTarget;
+  }
+
+  setRoom(room) {
+    this.sceneState.room = room;
+  }
+
+  setParanoia(level) {
+    this.sceneState.paranoia = Math.max(0, Math.min(1, Number(level) || 0));
+  }
+
+  setTalking(isTalking) {
+    this.sceneState.isTalking = Boolean(isTalking);
+  }
+
+  triggerKnockShake() {
+    this.shakeAmount = 1.0;
+  }
+
+  triggerShake() {
+    this.shakeAmount = 1.0;
+  }
+
+  triggerAuraFlash() {
+    this.flashAmount = 1.0;
+  }
+
+  triggerGunFlash() {
+    this.gunFlashAmount = 1.0;
+    this.shakeAmount = 1.25;
+  }
+
+  pause() {
+    this.paused = true;
+  }
+
+  resume() {
+    this.paused = false;
+  }
+
+  _setupWebGL() {
+    const gl = this.gl;
+    if (!gl) return;
+
+    const vs = `#version 300 es
+      in vec2 a_pos;
+      out vec2 v_uv;
+      void main() {
+        v_uv = a_pos * 0.5 + 0.5;
+        v_uv.y = 1.0 - v_uv.y;
+        gl_Position = vec4(a_pos, 0.0, 1.0);
+      }
+    `;
+
+    const fs = `#version 300 es
+      precision highp float;
+      in vec2 v_uv;
+      out vec4 fragColor;
+
+      uniform sampler2D u_tex;
+      uniform float u_time;
+      uniform float u_step;
+      uniform float u_peephole;
+      uniform float u_aura;
+      uniform float u_flash;
+      uniform float u_gun_flash;
+      uniform float u_paranoia;
+      uniform vec2 u_shake;
+
       float bayer4x4(vec2 pos) {
         int x = int(mod(pos.x, 4.0));
         int y = int(mod(pos.y, 4.0));
@@ -49,1689 +202,790 @@ vec2 sampleUV(vec2 st){return portrait ? vec2(1.-st.y,st.x) : st;}
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
       }
 
+      void main() {
+        vec2 uv = v_uv + u_shake;
 
-void main(){
- vec2 p=uv-lens.zw+offset;
- float r=length(p*lens.xy)*2.;
- bool door=scene.y==1.;
- if(scene.y==3.)p+=vec2(.004,.012)*sin(scene.x*8.)*step(.62,fract(scene.x*.065))*(1.-smoothstep(.05,.35,length(p)));
- if(scene.y==4.)p.x+=.005*sin(39.*p.y+scene.x)*step(.955,fract(p.y*5.+scene.x*.13));
- vec2 st=lens.zw+p*(door?.71+.29*r*r:.99+.055*dot(p,p));
- vec2 cells=floor(sampleUV(st)*vec2(360.,202.));
- float noise=hash(vec2(floor(st.y*202.),scene.x));
- st.x+=step(.991,noise)*.006;
- float shift=(.0018+.0035*scene.z)*length(p);
- vec3 col=texture(picture,sampleUV(st)).rgb;
- col.r=texture(picture,sampleUV(st+vec2(shift,0.))).r;
- col.b=texture(picture,sampleUV(st-vec2(shift,0.))).b;
- float grain=(hash(cells+scene.x*17.)-.5)*(.105+scene.z*.08);
- float lum=clamp(dot(col,vec3(.299,.587,.114))+grain+.025*(noise-.5),0.,1.);
- float d=floor(lum*7.+bayer4x4(max(cells,vec2(0.))))/7.;
- vec3 black=vec3(9.,10.,9.)/255.;
- vec3 graded=mix(black,vec3(122.,132.,80.)/255.,smoothstep(.02,.47,d));
- graded=mix(graded,vec3(184.,137.,74.)/255.,smoothstep(.46,.64,d));
- graded=mix(graded,vec3(207.,198.,176.)/255.,smoothstep(.62,.93,d));
- float blood=smoothstep(.06,.27,col.r-1.55*max(col.g,col.b));
- if(exam>0.)graded=mix(graded,vec3(143.,36.,36.)/255.,blood);
- if(scene.y==2.) {
-   graded=mix(vec3(.04,.05,.035),vec3(.62,.75,.45),smoothstep(.07,.56,1.-d));
-   graded=mix(graded,vec3(.95,.64,.28),smoothstep(.58,.9,1.-d));
- }
- float scan=.93+.07*sin(st.y*(portrait?360.:202.)*3.14159);
- float vig=1.-.92*smoothstep(.46,1.32,length(uv*2.-1.));
- if(door)vig*=1.-smoothstep(.735,.79,r);
- pixel=vec4(mix(mix(black,graded,scan*vig),vec3(.96,.95,.90),scene.w),1.);
-}`
-export class DitherRenderer {
-  init(canvas) {
-    this.canvas = canvas
-    this.art = document.createElement('canvas')
-    this.art.width = LOW_RES_W
-    this.art.height = LOW_RES_H
-    this.ctx = this.art.getContext('2d', { alpha: false })
-    this.ctx.imageSmoothingEnabled = false
-    this.pointer = { x: 0.5, y: 0.4 }
-    this.stopMotionStep = 0
-    this.paused = false
-    this.motion = matchMedia('(prefers-reduced-motion: reduce)')
-    this.options = { mode: 'menu' }
-    const g = (this.gl = canvas.getContext('webgl2', {
-      alpha: false,
-      antialias: false,
-    }))
-    if (g) {
-      const program = g.createProgram()
-      for (const [kind, src] of [
-        [g.VERTEX_SHADER, vertex],
-        [g.FRAGMENT_SHADER, fragment],
-      ]) {
-        const shader = g.createShader(kind)
-        g.shaderSource(shader, src)
-        g.compileShader(shader)
-        if (!g.getShaderParameter(shader, g.COMPILE_STATUS))
-          throw Error(g.getShaderInfoLog(shader))
-        g.attachShader(program, shader)
+        // Curvatura sutil de tubo CRT
+        vec2 centered = uv * 2.0 - 1.0;
+        uv = centered * (1.0 + 0.04 * dot(centered, centered)) * 0.5 + 0.5;
+
+        // Distorção olho-de-peixe acentuada no Olho Mágico
+        float peepMask = 1.0;
+        float peepRing = 0.0;
+        if (u_peephole > 0.5) {
+          vec2 p = (uv - 0.5) * vec2(1.777, 1.0);
+          float r = length(p);
+          float lens = 1.0 + r * r * 1.15;
+          uv = (p * lens) / vec2(1.777, 1.0) + 0.5;
+          peepMask = 1.0 - smoothstep(0.41, 0.445, r);
+          peepRing = smoothstep(0.39, 0.415, r) * (1.0 - smoothstep(0.415, 0.445, r));
+        }
+
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+          fragColor = vec4(0.02, 0.022, 0.02, 1.0);
+          return;
+        }
+
+        vec2 grid = vec2(480.0, 270.0);
+
+        // Aberração cromática analógica nas bordas
+        float shift = (0.0014 + u_paranoia * 0.0032) * length(centered);
+        float rCol = texture(u_tex, uv + vec2(shift, 0.0)).r;
+        float gCol = texture(u_tex, uv).g;
+        float bCol = texture(u_tex, uv - vec2(shift, 0.0)).b;
+        vec3 col = vec3(rCol, gCol, bCol);
+
+        // Granulação VHS travada no passo stop-motion
+        float grain = (hash(floor(uv * grid) + u_step * 19.0) - 0.5) * (0.09 + u_paranoia * 0.07);
+        float lum = clamp(dot(col, vec3(0.299, 0.587, 0.114)) + grain, 0.0, 1.0);
+
+        // Ordered Dithering Bayer 4x4 na grade 480x270
+        float threshold = bayer4x4(floor(uv * grid));
+        float dithered = floor(lum * 5.0 + threshold) / 5.0;
+
+        // Paleta doentia de terror analógico (preto breu -> verde musgo -> ocre -> papel envelhecido)
+        vec3 c0 = vec3(0.032, 0.036, 0.032);
+        vec3 c1 = vec3(0.215, 0.248, 0.165);
+        vec3 c2 = vec3(0.610, 0.480, 0.270);
+        vec3 c3 = vec3(0.865, 0.825, 0.725);
+
+        vec3 graded = mix(c0, c1, smoothstep(0.0, 0.34, dithered));
+        graded = mix(graded, c2, smoothstep(0.34, 0.70, dithered));
+        graded = mix(graded, c3, smoothstep(0.70, 1.0, dithered));
+
+        // Preserva vermelho coagulado para olhos injetados e gengivas sangrando
+        float redness = max(0.0, col.r - max(col.g, col.b) * 1.22);
+        graded = mix(graded, vec3(0.64, 0.13, 0.13), clamp(redness * 2.4, 0.0, 0.88));
+
+        // Inversão espectral na Câmera de Aura
+        if (u_aura > 0.5) {
+          graded = vec3(0.16, 0.68, 0.52) * (1.0 - dithered) + vec3(0.78, 0.48, 0.18) * dithered;
+          if (lum < 0.17) graded = vec3(0.018, 0.018, 0.02);
+        }
+
+        // Scanlines CRT e vinheta
+        float scan = 0.91 + 0.09 * sin(uv.y * 270.0 * 3.14159);
+        float vig = 1.0 - smoothstep(0.48, 1.18, length(centered));
+        graded *= scan * vig * peepMask;
+
+        // Aro metálico do olho mágico
+        graded += vec3(0.22, 0.20, 0.16) * peepRing;
+
+        // Clarões de câmera e disparo
+        graded = mix(graded, vec3(0.97, 0.95, 0.90), u_flash);
+        graded = mix(graded, vec3(0.95, 0.38, 0.16), u_gun_flash);
+
+        fragColor = vec4(graded, 1.0);
       }
-      g.linkProgram(program)
-      g.useProgram(program)
-      if (!g.getProgramParameter(program, g.LINK_STATUS))
-        throw Error(g.getProgramInfoLog(program))
-      this.portrait = g.getUniformLocation(program, 'portrait')
-      this.offset = g.getUniformLocation(program, 'offset')
-      this.scene = g.getUniformLocation(program, 'scene')
-      this.exam = g.getUniformLocation(program, 'exam')
-      this.lens = g.getUniformLocation(program, 'lens')
-      g.bindTexture(g.TEXTURE_2D, g.createTexture())
-      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST)
-      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.NEAREST)
-      for (const axis of [g.TEXTURE_WRAP_S, g.TEXTURE_WRAP_T])
-        g.texParameteri(g.TEXTURE_2D, axis, g.CLAMP_TO_EDGE)
-    }
-    this.observer = new ResizeObserver(() => this.paint())
-    this.observer.observe(canvas)
-    this.motion.onchange = () => {
-      if (!document.hidden) this.resume()
-    }
-    this.resume()
+    `;
+
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      return sh;
+    };
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+    this.program = prog;
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+    this.texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
-  renderPortrait(person, options = {}) {
-    if (
-      options.mode !== this.options.mode ||
-      options.zoomTarget !== this.options.zoomTarget
-    ) {
-      this.pointer = {
-        x: options.mode === 'menu' ? 0.67 : 0.5,
-        y:
-          this.canvas.clientHeight > this.canvas.clientWidth * 1.24
-            ? 0.275
-            : 0.4,
-      }
+
+  _drawHatching(ctx, x, y, w, h, stepAngle, spacing, alpha = 0.45) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.strokeStyle = `rgba(10, 11, 10, ${alpha})`;
+    ctx.lineWidth = 1;
+    for (let i = -h; i < w + h; i += spacing) {
+      ctx.beginPath();
+      ctx.moveTo(x + i, y);
+      ctx.lineTo(x + i + h * stepAngle, y + h);
+      ctx.stroke();
     }
-    this.person = person
-    this.options = options
-    this.paint()
+    ctx.restore();
   }
-  point(x, y) {
-    this.pointer = {
-      x: Math.max(0, Math.min(1, x)),
-      y: Math.max(0, Math.min(1, y)),
+
+  _drawOffscreenScene() {
+    const ctx = this.ctx2d;
+    const { mode, room, character, zoomTarget, hasCat, kombuchaReady } = this.sceneState;
+    const step = this.stopMotionStep;
+
+    const px = (this.pointer.x - 0.5) * 18;
+    const py = (this.pointer.y - 0.5) * 10;
+    const boilX = ((step * 7) % 3) - 1;
+    const boilY = ((step * 13) % 3) - 1;
+
+    ctx.fillStyle = '#090a09';
+    ctx.fillRect(0, 0, LOW_RES_W, LOW_RES_H);
+
+    // 1. Cenas Macro Exclusivas para Exames Físicos (close-ups dedicados em tela cheia)
+    if (mode === 'inspect' && zoomTarget && zoomTarget !== 'aura' && character) {
+      this._drawMacroInspectionScene(ctx, character, zoomTarget, step, px, py, boilX, boilY);
+      this._drawFlashlightBeam(ctx, boilX, boilY, 155);
+      return;
     }
-    if (this.motion.matches && !this.paused) this.paint()
-  }
-  triggerKnockShake(shot = false) {
-    if (this.motion.matches) return
-    this.shakeStart = this.stopMotionStep
-    this.shot = shot
-  }
-  paint() {
-    if (this.paused) return
-    const c = this.canvas,
-      g = this.gl
-    const ratio = Math.min(
-      devicePixelRatio || 1,
-      2,
-      1400 / Math.max(1, c.clientWidth, c.clientHeight)
-    )
-    const w = Math.max(1, Math.round(c.clientWidth * ratio)),
-      h = Math.max(1, Math.round(c.clientHeight * ratio))
-    if (c.width !== w || c.height !== h) {
-      c.width = w
-      c.height = h
-    }
-    // O eixo longo do mesmo buffer acompanha a orientação da tela.
-    const portrait = h > w
-    const W = portrait ? LOW_RES_H : LOW_RES_W,
-      H = portrait ? LOW_RES_W : LOW_RES_H
-    const b = this.ctx,
-      scale = Math.min(w, h) / 600
-    b.setTransform(1, 0, 0, 1, 0, 0)
-    b.fillStyle = '#090a09'
-    b.fillRect(0, 0, LOW_RES_W, LOW_RES_H)
-    if (portrait) {
-      b.translate(LOW_RES_W, 0)
-      b.rotate(Math.PI / 2)
-    }
-    b.save()
-    b.scale(W / w, H / h)
-    const cx = c.clientWidth > 760 && this.options.mode === 'menu' ? 0.67 : 0.5
-    const cy =
-      this.options.mode === 'aura'
-        ? 0.5
-        : h > w * 1.24
-        ? 0.275
-        : this.options.mode === 'menu'
-        ? 0.5
-        : 0.4
-    b.translate(w * cx, h * cy)
-    b.scale(scale, scale)
-    b.translate(-300, -300)
-    const frozen = this.motion.matches || this.options.mode === 'aura'
-    const step = frozen ? 0 : this.stopMotionStep
-    const { x, y } = this.pointer
-    const dx = frozen ? 0 : (x - 0.5) * 40,
-      dy = frozen ? 0 : (y - 0.5) * 24
-    const motion = { step, dx, dy, x, y, frozen }
-    b.translate(dx * 0.3, dy * 0.3)
-    illustrate(
-      b,
-      this.person,
-      this.options,
-      w / scale,
-      h / scale,
-      cx,
-      cy,
-      motion
-    )
-    b.restore()
-    const mode = this.options.mode
+
+    // 2. Cenário do Cômodo em Primeira Pessoa (ou Varanda Externa no Olho Mágico)
     if (mode === 'peephole') {
-      b.beginPath()
-      b.arc(W * cx + dx * 0.15, H * cy + dy * 0.15, 76, 0, Math.PI * 2)
-      b.lineWidth = 3
-      b.strokeStyle = '#9a7a46a8'
-      b.stroke()
-    }
-    if (!['aura', 'door'].includes(mode)) {
-      const rng = mulberry32(137 + (step % 5))
-      for (let j = 0; j < 1350; j++) {
-        b.fillStyle = j % 5 ? '#090a0929' : '#dfd7c223'
-        b.fillRect(rng() * W, rng() * H, rng() * 2 + 0.3, 0.8)
-      }
-      const lightX = x * W + ((step % 3) - 1),
-        lightY = y * H
-      const beam = b.createRadialGradient(
-        lightX,
-        lightY,
-        10,
-        lightX,
-        lightY,
-        mode === 'inspect' ? 112 : 167
-      )
-      beam.addColorStop(0, step % 7 === 2 ? '#ebe2c84d' : '#ebe2c836')
-      beam.addColorStop(0.53, '#827d5c0c')
-      beam.addColorStop(0.69, '#0a0b092d')
-      beam.addColorStop(1, '#050605a9')
-      b.fillStyle = beam
-      b.fillRect(0, 0, W, H)
-    }
-    const age = this.stopMotionStep - this.shakeStart
-    const impact = this.motion.matches
-      ? 0
-      : (this.shot
-          ? [1, -0.65, 0.29]
-          : [0.62, -0.32, 0.65, -0.25, 0, 0, 0.85, -0.41, 0.18])[age] || 0
-    this.kick = impact
-    if (g) g.uniform1i(this.portrait, portrait ? 1 : 0)
-    if (g) {
-      g.viewport(0, 0, w, h)
-      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, this.art)
-      g.uniform4f(this.lens, w / Math.min(w, h), h / Math.min(w, h), cx, cy)
+      this._drawPorchBackdrop(ctx, px * 0.4, py * 0.4, step);
     } else {
-      const fallback = c.getContext('2d')
-      fallback.save()
-      fallback.fillStyle = '#111315'
-      fallback.fillRect(0, 0, w, h)
-      if (this.options.mode === 'peephole') {
-        fallback.beginPath()
-        fallback.arc(w * cx, h * cy, 0.39 * Math.min(w, h), 0, 2 * Math.PI)
-        fallback.clip()
-      }
-      if (this.options.mode === 'aura') fallback.filter = 'invert(1) sepia(.45)'
-      fallback.imageSmoothingEnabled = false
-      fallback.translate(impact * 6, impact * 3)
-      if (portrait) {
-        fallback.translate(0, h)
-        fallback.rotate(-Math.PI / 2)
-      }
-      fallback.drawImage(this.art, 0, 0, portrait ? h : w, portrait ? w : h)
-      if (!this.motion.matches && performance.now() < this.flash) {
-        fallback.fillStyle = '#fff4dfaa'
-        fallback.fillRect(0, 0, portrait ? h : w, portrait ? w : h)
-      }
-      fallback.restore()
+      this._drawRoomBackdrop(ctx, room, px * 0.35, py * 0.35, step, hasCat, kombuchaReady);
     }
-    this.draw()
-  }
-  draw() {
-    const g = this.gl
-    if (!g) return
-    const t = performance.now(),
-      o = this.options
-    g.uniform4f(
-      this.scene,
-      this.motion.matches ? 0 : this.stopMotionStep,
-      o.mode === 'peephole'
-        ? 1
-        : o.mode === 'aura'
-        ? 2
-        : o.mode === 'death' && this.person?.v && !this.motion.matches
-        ? 3
-        : o.mode === 'tv' && !this.motion.matches
-        ? 4
-        : 0,
-      o.paranoia || 0,
-      this.motion.matches ? 0 : Math.max(0, ((this.flash || 0) - t) / 330)
-    )
-    g.uniform1f(this.exam, o.mode === 'inspect' ? 1 : 0)
-    g.uniform2f(this.offset, this.kick * 0.012, this.kick * -0.008)
-    g.drawArrays(g.TRIANGLES, 0, 3)
-  }
-  triggerAuraFlash() {
-    this.flash = performance.now() + 330
-    this.paint()
-  }
-  pause() {
-    this.paused = true
-    cancelAnimationFrame(this.frame)
-  }
-  resume() {
-    this.pause()
-    this.paused = false
-    this.last = performance.now()
-    this.paint()
-    const interval = 1000 / STOP_MOTION_FPS
-    const loop = (now) => {
-      if (this.paused || this.motion.matches) return
-      const ticks = Math.floor((now - this.last + 0.00001) / interval)
-      if (ticks > 0) {
-        this.last += ticks * interval
-        this.stopMotionStep += ticks
-        this.paint()
-      }
-      this.frame = requestAnimationFrame(loop)
-    }
-    this.frame = requestAnimationFrame(loop)
-  }
-}
-function illustrate(b, p, o, width, height, cx, cy, motion) {
-  const { step, dx, dy, frozen } = motion
-  const ink = '#17191a',
-    dark = '#292526',
-    light = '#ffda94',
-    night = o.mode === 'peephole'
-  const rect = (color, ...args) => {
-    b.fillStyle = color
-    b.fillRect(...args)
-  }
-  function oval(color, x, y, w, h, a = 0) {
-    b.beginPath()
-    b.ellipse(x, y, w, h, a, 0, 7)
-    b.fillStyle = color
-    b.fill()
-  }
-  function path(color, points, stroke = 0) {
-    b.beginPath()
-    for (let i = 0; i < points.length; i += 2)
-      b.lineTo(points[i], points[i + 1])
-    if (stroke) {
-      b.strokeStyle = color
-      b.lineWidth = stroke
-      b.stroke()
-    } else {
-      b.fillStyle = color
-      b.fill()
-    }
-  }
-  let seed = 281
-  const rand = () =>
-    (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
-  const left = 300 - width * cx,
-    right = left + width
-  const top = 300 - height * cy,
-    bottom = top + height
-  const offset = height > 750 ? 0 : -32
-  const interior = [
-    'menu',
-    'house',
-    'door',
-    'tv',
-    'death',
-    'inspect',
-    'aura',
-  ].includes(o.mode)
-  if (
-    (interior && o.mode !== 'inspect' && o.mode !== 'aura') ||
-    (o.mode === 'ending' && o.end !== 0)
-  ) {
-    b.save()
-    b.translate(0, offset)
-    drawRoom({
-      b,
-      rect,
-      path,
-      oval,
-      rand,
-      left,
-      right,
-      top: top - offset,
-      bottom: bottom - offset,
-      motion,
-      o,
-      p,
-    })
-    b.restore()
-    if (!p || !['house', 'inspect', 'aura'].includes(o.mode)) return
-  } else if (!interior) {
-    const sky = b.createLinearGradient(0, 0, 0, 480)
-    sky.addColorStop(0, night ? '#15191b' : '#632927')
-    sky.addColorStop(1, night ? '#868076' : '#f08942')
-    rect(sky, left, top, width, height)
-    oval(night ? '#998869' : light, 348, 224, 159, 159)
-    for (let i = 0; i < 190; i++)
-      rect(
-        '#51252332',
-        left + rand() * width,
-        rand() * 405,
-        rand() * 280,
-        rand() * 4
-      )
-    for (let i = 0; i < 3; i++) {
-      let ridge = [left, 430]
-      for (let x = left; x < right + 10; x += 7)
-        ridge.push(x, 312 + 37 * i + Math.sin(x / 65 + i) * 20 + rand() * 16)
-      path(['#59342f', '#382729', dark][i], ridge.concat(right, 600))
-    }
-    rect(ink, left, 454, width, height)
-    for (let i = 0; i < 95; i++) {
-      const x = left + rand() * width,
-        y = 330 + rand() * 146
-      rect(dark, x, y, 2, 150)
-      for (let j = 0; j < 6; j++)
-        path(dark, [
-          x,
-          y + j * 9,
-          x - j * 3,
-          y + j * 13 + 17,
-          x + j * 3,
-          y + j * 13 + 17,
-        ])
-    }
-    for (let i = 0; i < 3; i++) {
-      b.beginPath()
-      b.moveTo(left, 118 + i * 16)
-      b.quadraticCurveTo(30, 206 + i * 22, 119, 168 + i * 14)
-      b.quadraticCurveTo(340, 322 + i * 18, right, 103 + i * 19)
-      b.strokeStyle = ink
-      b.lineWidth = 2
-      b.stroke()
-    }
-    rect(ink, 114, 139, 11, 345)
-    rect(ink, 83, 165, 73, 6)
-    path(ink, [97, 172, 119, 211, 143, 171], 4)
-    rect(ink, 157, 380, 324, 137)
-    path(ink, [132, 389, 248, 292, 413, 292, 504, 389])
-    path('#48302a', [156, 389, 248, 303, 338, 389, 338, 457, 156, 457])
-    path(ink, [222, 452, 222, 387, 273, 387, 273, 452])
-    for (const x of [175, 284, 389, 427]) {
-      rect('#e89247', x, 404, 26, 31)
-      rect(ink, x + 11, 404, 3, 31)
-      rect(ink, x, 418, 26, 3)
-    }
-    rect(ink, 362, 208, 4, 102)
-    path(ink, [336, 226, 392, 208], 3)
-    for (let i = 0; i < 5; i++)
-      path(ink, [338 + i * 12, 216 - i * 4, 345 + i * 12, 236 - i * 4], 2)
-    for (let i = 0; i < 650; i++) {
-      const x = left + rand() * width,
-        y = 447 + rand() * 200
-      path(
-        rand() < 0.6 ? ink : '#432f27',
-        [x, y, x + rand() * 23 - 10, y - rand() * 32],
-        1
-      )
-    }
-    if (o.mode === 'ending') {
-      for (let i = 0; i < 18; i++) {
-        const x = rand() * 500 + 50,
-          y = 80 + rand() * 120
-        path(ink, [x - 9, y - 5, x, y, x + 10, y - 6], 2)
-      }
-      return
-    }
-    if (!p || o.mode === 'menu') return
-    rect('#151b1dbb', left, top, width, height)
-  }
-  b.save()
-  b.translate(dx * 0.4, dy * 0.4)
-  if (interior && o.mode !== 'inspect') b.translate(0, offset)
-  if (o.mode === 'house') {
-    b.translate(300, 316)
-    b.scale(0.94, 0.94)
-    b.translate(-300, -300)
-  }
-  const k = Number(p.face) || 0,
-    attrs = p.appearance || {},
-    z = Number(o.zoomTarget)
-  const odd = p.signals?.[z],
-    alt = p.variant?.[z]
-  const skin = p.is_alpha
-    ? '#e1dcc4'
-    : ['#d29a67', '#9b6449', '#d2ae87', '#ad7860'][k % 4]
-  const hair =
-    attrs.hair === 'white_bun'
-      ? '#b8b3a3'
-      : ['#302320', '#1d1a1a', '#765343', '#908375'][(k >> 2) % 4]
-  const coat =
-    {
-      flannel: '#8d3f2b',
-      shawl: '#564437',
-      trench: '#414138',
-      hazmat: '#b8873f',
-      tactical: '#3d4538',
-      scrubs: '#607469',
-      cardigan: '#79513f',
-      windbreaker: '#ae6840',
-    }[attrs.coat] || ['#5d4735', '#5f665a', '#7b392a', '#41474a'][(k >> 4) % 4]
-  const a =
-    { square: 112, narrow: 79, elongated: 74, long: 88, round: 119, oval: 98 }[
-      attrs.face
-    ] || 86 + ((k >> 6) % 23)
-  if (o.mode === 'inspect' && z < 5) {
-    rect('#090a09', left - 30, top - 30, width + 60, height + 60)
-    // As pranchas já são ampliações macro. Corte direto, sem transição.
-    const zoom = [2.45, 2.35, 2.1, 2.1, 2.5][z] / 2.3
-    b.translate(300, 300)
-    b.scale(zoom, zoom)
-    b.translate(-300, -300)
-    physical({
-      b,
-      rect,
-      oval,
-      path,
-      motion,
-      skin,
-      hair,
-      odd,
-      alt,
-      z,
-      rand,
-      left,
-      top,
-      width,
-      height,
-    })
-    b.restore()
-    return
-  }
-  b.save()
-  if (o.mode === 'aura') {
-    rect('#ebe5d1', left, top - 80, width, height + 160)
-    oval('#557a52', 300, 269, a + 39, 189)
-    path('#557a52', [31, 630, 51, 479, 300, 349, 549, 479, 569, 630])
-  }
-  if (p.is_alpha) {
-    b.translate(0, -57)
-    b.scale(1, 1.16)
-  }
-  const brush = mulberry32(k + 101)
-  const boil = mulberry32(k + (step % 7) * 199)
-  const breath = frozen ? 0 : Math.round(Math.sin(step * 0.32 + k) * 3) * 2.4
-  const jaw = frozen ? 0 : [0, 1, 2, -1, 0, 0, 0, 3, 1][step % 9]
-  b.save()
-  b.translate(0, breath)
-  b.rotate(breath * 0.001)
-  path(coat, [
-    35,
-    700,
-    79,
-    492,
-    205,
-    425,
-    242,
-    398,
-    358,
-    398,
-    395,
-    425,
-    521,
-    492,
-    565,
-    700,
-  ])
-  path(dark, [244, 331, 356, 331, 369, 441, 300, 554, 232, 441])
-  path(ink, [
-    203,
-    423,
-    300,
-    552,
-    387,
-    416,
-    455,
-    463,
-    366,
-    485,
-    300,
-    615,
-    217,
-    490,
-    144,
-    468,
-  ])
-  if (attrs.coat === 'flannel') {
-    for (let i = 0; i < 8; i++)
-      for (const x of [135, 438]) rect('#2a17185a', x + i * 8, 487, 3, 128)
-    for (let i = 0; i < 6; i++) rect('#291c1b70', 90, 506 + i * 18, 420, 7)
-  }
-  for (let n = 0; n < 144; n++) {
-    const side = n % 2 ? 1 : -1
-    const x = 300 + side * (110 + brush() * 105),
-      y = 500 + brush() * 132
-    path(
-      n % 4 < 2 ? '#10110ec2' : '#cfbe893b',
-      [x, y, x - side * 23, y - 25, x - side * 52, y - 33 - brush() * 42],
-      0.6 + brush() * 4
-    )
-  }
-  b.restore()
-  if (!frozen) {
-    b.translate(
-      300 + Math.cos(step * 0.35 + k) * 4 + boil() * 2,
-      287 + breath * 0.4
-    )
-    b.rotate(Math.sin(step * 0.18 + k) * 0.029)
-    b.translate(-300, -287)
-  }
-  if (attrs.hair?.includes('bun')) oval(hair, 320, 98, 59, 50)
-  if (attrs.hair === 'long' || attrs.hair === 'bob')
-    rect(hair, 300 - a - 16, 210, a * 2 + 32, attrs.hair === 'bob' ? 155 : 240)
-  if (!attrs.hair && k & 512) oval(hair, 300, 276, a + 28, 184)
-  for (const x of [300 - a, 300 + a]) oval('#7b4c38', x, 289, 19, 36)
-  oval(skin, 300, 255, a, 139)
-  path(skin, [
-    300 - a,
-    266,
-    300 + a,
-    266,
-    300 + a * 0.74,
-    365,
-    330,
-    410,
-    272,
-    410,
-    300 - a * 0.74,
-    365,
-  ])
-  path('#482b28a8', [
-    288,
-    161,
-    300 + a,
-    205,
-    300 + a,
-    300,
-    300 + a * 0.74,
-    365,
-    330,
-    410,
-    295,
-    410,
-    318,
-    356,
-    290,
-    326,
-    307,
-    264,
-  ])
-  // A luz rasante deixa uma das faces em sombra.
-  path('#171a13a8', [
-    298,
-    179,
-    300 + a * 0.85,
-    199,
-    300 + a * 0.93,
-    285,
-    345,
-    322,
-    356,
-    367,
-    318,
-    405,
-    288,
-    396,
-    311,
-    352,
-    304,
-    317,
-    320,
-    294,
-  ])
-  path('#f2deb285', [
-    300 - a * 0.79,
-    289,
-    260,
-    306,
-    285,
-    292,
-    267,
-    322,
-    243,
-    329,
-  ])
-  path('#1714108a', [300 - a * 0.76, 323, 254, 339, 277, 375, 244, 357])
-  path('#f8e1b28c', [282, 383, 311, 381, 322, 395, 290, 399])
-  for (let n = 0; n < 660; n++) {
-    const y = 186 + brush() * 204,
-      span = a * Math.sqrt(Math.max(0, 1 - ((y - 262) / 149) ** 2)) * 0.94
-    const x = 300 + (brush() * 2 - 1) * span
-    const shade = x > 300 || y < 245 || n % 4
-    rect(
-      shade ? '#130e0b4b' : '#fae5b574',
-      x,
-      y,
-      1 + brush() * 3,
-      1 + brush() * 3
-    )
-  }
-  for (const side of [-1, 1]) {
-    const x = 300 + side * a * 0.45,
-      y = 260 + (k % 9) + side * (2 + (k % 4))
-    const shut = !frozen && (step + k + (side === 1 ? 1 : 0)) % 37 < 2
-    const pupil =
-      x +
-      (frozen
-        ? 0
-        : (motion.x - 0.5) * 13 + (p.signals?.[1] ? (step % 2 ? 5 : -5) : 0))
-    oval('#171612cc', x, y, 40, 32, side * 0.16)
-    path('#211c17', [
-      x - 38,
-      y - 8,
-      x - 23,
-      y - 34,
-      x + 33,
-      y - 28,
-      x + 40,
-      y - 4,
-      x + 19,
-      y + 25,
-      x - 8,
-      y + 22,
-    ])
-    for (let j = 0; j < 35; j++) {
-      const xx = x + brush() * 55 - 27,
-        yy = y + 14 + brush() * 32
-      path(
-        j % 5 ? '#130e0a69' : '#c5aa7566',
-        [xx, yy, xx + side * (5 + boil() * 4), yy + brush() * 16],
-        1 + brush()
-      )
-    }
-    if (!shut) {
-      oval(
-        p.signals?.[1] ? '#b6745e' : '#e4daba',
-        x,
-        y,
-        22,
-        8 + (k % 4),
-        side * 0.09
-      )
-      oval('#675432', pupil, y, 11, 11)
-      oval('#090a09', pupil, y, 7, 10)
-      oval('#fff5d3', pupil - 3, y - 3, 2.7, 2.7)
-    }
-    path(
-      '#201a12',
-      [
-        x - 27,
-        y + 1,
-        x - 14,
-        y - (shut ? 1 : 9),
-        x + 7,
-        y - (shut ? 0 : 10),
-        x + 26,
-        y - 2,
-      ],
-      4
-    )
-    path(
-      '#35271d',
-      [x - 30, y - 20, x - 14, y - 28 + side * 7, x + 25, y - 26 - side * 6],
-      10
-    )
-    path('#6c4831', [x - 21, y + 14, x - 4, y + 21, x + 25, y + 14], 4)
-    for (let j = 0; j < 18; j++) {
-      const xx = x + side * (24 + brush() * 12),
-        yy = y + brush() * 9
-      path('#2519137a', [xx, yy, xx + side * 11, yy + 8 + brush() * 12], 1)
-    }
-  }
-  path('#efd2a695', [291, 265, 282, 314, 298, 323, 308, 312])
-  path('#311b13', [302, 267, 319, 314, 304, 329, 279, 319, 293, 318, 308, 311])
-  oval('#1a1511', 289, 317, 6, 3)
-  path('#573424', [272, 323, 258, 337, 252, 357], 3)
-  path('#573424', [319, 321, 340, 335, 346, 358], 4)
-  const grin = p.is_alpha || p.signals?.[0]
-  const gape = (grin ? 13 : 3) + jaw
-  path('#241413', [
-    249,
-    349,
-    277,
-    352,
-    299,
-    350,
-    324,
-    351,
-    348,
-    344,
-    328,
-    355 + gape,
-    292,
-    358 + gape,
-    267,
-    353 + gape,
-  ])
-  if (grin)
-    for (let j = 0; j < 10; j++) {
-      rect(
-        '#e7d9b7',
-        263 + j * 7,
-        353 - Math.abs(j - 5) * 0.55,
-        6,
-        6 + brush() * 3
-      )
-    }
-  path('#67372b', [271, 360 + gape, 295, 364 + gape, 325, 357 + gape], 3)
-  if (attrs.beard) {
-    path(hair, [
-      300 - a * 0.83,
-      312,
-      251,
-      350,
-      300,
-      382,
-      350,
-      349,
-      300 + a * 0.83,
-      309,
-      365,
-      386,
-      320,
-      434,
-      277,
-      434,
-      234,
-      389,
-    ])
-    path(hair, [252, 354, 280, 336, 321, 336, 350, 354, 300, 349])
-  }
-  if (attrs.hair === 'receding') {
-    for (const side of [-1, 1])
-      oval(hair, 300 + side * a * 0.85, 206, 19, 44, 0.3 * side)
-  } else if (attrs.hair !== 'bald') {
-    oval(hair, 300, 173, a + 3, 67)
-    for (let i = 0; i < 42; i++) {
-      const x = rand() * a * 1.87 - a * 0.93
-      oval(
-        hair,
-        300 + x,
-        157 + Math.abs(x) * 0.32,
-        14,
-        27 + rand() * (k & 1024 ? 61 : 29),
-        k & 2048 ? 0.44 : -0.28
-      )
-    }
-  }
-  if (attrs.hair !== 'bald') {
-    for (let j = 0; j < 104; j++) {
-      const x = (brush() - 0.5) * a * 1.87,
-        y = 143 + brush() * 29 + x * x * 0.003
-      if (attrs.hair === 'receding' && Math.abs(x) < a * 0.69) continue
-      const bend = (boil() - 0.5) * 5
-      path(
-        j % 4 ? '#140f0e99' : '#b79f6f66',
-        [
-          300 + x,
-          y - 23,
-          288 + x + bend,
-          y + 13,
-          296 + x + bend,
-          y + 41 + brush() * 28,
-        ],
-        1 + brush() * 2
-      )
-    }
-  }
-  if (p.is_alpha)
-    path(ink, [
-      244,
-      328,
-      270,
-      353,
-      301,
-      361,
-      334,
-      350,
-      354,
-      329,
-      332,
-      364,
-      299,
-      375,
-      263,
-      361,
-    ])
-  if (attrs.hair === 'cap' || attrs.hair === 'helmet') {
-    oval(coat, 300, 175, a + 17, 81)
-    rect(ink, 178, 216, 252, 17)
-  }
-  if (attrs.face === 'masked') {
-    rect('#22302d', 194, 230, 212, 66)
-    rect('#8a9380', 202, 237, 196, 45)
-    path('#31332f', [210, 299, 390, 299, 359, 392, 246, 392])
-    for (const x of [223, 377]) {
-      oval(ink, x, 356, 40, 41)
-      oval('#67533a', x, 356, 31, 31)
-      for (let i = -2; i <= 2; i++) rect(ink, x - 22, 356 + i * 9, 44, 4)
-    }
-  }
-  if (p.role === 'Pregador') {
-    path('#4f3026', [
-      163,
-      457,
-      166,
-      211,
-      247,
-      72,
-      360,
-      78,
-      439,
-      230,
-      437,
-      453,
-      388,
-      376,
-      399,
-      237,
-      299,
-      160,
-      200,
-      237,
-      216,
-      389,
-    ])
-  }
-  if (p.is_faction === 'vigilante') {
-    path(ink, [375, 610, 453, 321], 21)
-    path('#715338', [376, 584, 419, 423], 30)
-  }
-  if (p.brings_cat && night) blackCat(oval, path, 374, 465)
-  if (!attrs.hair && k & 4096)
-    for (const x of [252, 348]) {
-      b.beginPath()
-      b.arc(x, 265 + (k % 9), 34, 0, 7)
-      b.strokeStyle = ink
-      b.lineWidth = 4
-      b.stroke()
-    }
-  if (o.mode === 'aura') {
-    if (odd)
-      for (let i = 0; i < 90; i++) {
-        const x = 350 + rand() * 75,
-          y = 222 + rand() * 207
-        if (alt)
-          rect(
-            '#fffefa',
-            Math.floor(x / 24) * 24,
-            Math.floor(y / 24) * 24,
-            24,
-            24
-          )
-        else oval('#fffefa', x, y, rand() * 24, rand() * 31)
-      }
-    else if (alt)
-      for (let i = 0; i < 2400; i++)
-        rect('#fffefa55', rand() * 600, rand() * 600, 2, 2)
-  }
-  b.restore()
-  b.restore()
-}
 
-function blackCat(oval, path, x, y) {
-  const fur = '#121416'
-  oval(fur, x, y + 38, 53, 65)
-  path(fur, [
-    x - 41,
-    y,
-    x - 46,
-    y - 57,
-    x - 12,
-    y - 31,
-    x + 12,
-    y - 31,
-    x + 46,
-    y - 57,
-    x + 41,
-    y,
-  ])
-  oval(fur, x, y, 45, 36)
-  for (const side of [-1, 1]) {
-    oval('#d6b859', x + side * 18, y, 9, 5, -side * 0.3)
-    oval(fur, x + side * 18, y, 2, 5)
-    for (let i = 0; i < 3; i++)
-      path('#afa58a', [x + side * 11, y + 14, x + side * 58, y + 8 + i * 8], 1)
-  }
-}
+    // 3. Elementos Centrais conforme o Modo
+    if (mode === 'morning_tv') {
+      this._drawEmergencyTV(ctx, px * 0.65, py * 0.65, step);
+    } else if (character && (mode === 'house' || mode === 'peephole' || mode === 'aura' || mode === 'inspect')) {
+      this._drawAnatomicalPortrait(ctx, character, step, px * 0.75, py * 0.75, boilX, boilY, mode === 'peephole');
+    } else if (mode === 'ending') {
+      this._drawEndingTableau(ctx, px * 0.4, py * 0.4, step);
+    }
 
-// Fixed vanishing point with a wider field of view on landscape screens.
-function drawRoom({
-  motion,
-  b,
-  rect,
-  path,
-  oval,
-  rand,
-  left,
-  right,
-  top,
-  bottom,
-  o,
-  p,
-}) {
-  const coal = '#111315',
-    brass = '#ae8152',
-    wood = '#533a2d',
-    rust = '#7c4634'
-  const cellar =
-    (o.mode !== 'menu' &&
-      o.mode !== 'tv' &&
-      o.mode !== 'ending' &&
-      o.room === 'Porão') ||
-    (o.mode === 'ending' && o.end === 1)
-  const corridor =
-    (o.mode !== 'menu' &&
-      o.mode !== 'tv' &&
-      o.mode !== 'ending' &&
-      o.room === 'Corredor') ||
-    o.mode === 'door'
-  const kitchen =
-    o.mode !== 'menu' &&
-    o.mode !== 'tv' &&
-    o.mode !== 'ending' &&
-    o.room === 'Cozinha'
-  const dark =
-    cellar || o.mode === 'door' || o.mode === 'death' || o.mode === 'ending'
-  const edge = corridor ? 165 : 36
-  const far = 600 - edge
-  function glow(x, y, r, color) {
-    const g = b.createRadialGradient(x, y, 1, x, y, r)
-    g.addColorStop(0, color)
-    g.addColorStop(1, '#100f0e00')
-    rect(g, x - r, y - r, r * 2, r * 2)
+    // 4. Feixe de Lanterna Interativo
+    this._drawFlashlightBeam(ctx, boilX, boilY, mode === 'peephole' ? 190 : 215);
   }
-  function label(text, x, y, sz, color) {
-    b.font = 'bold ' + sz + 'px monospace'
-    b.fillStyle = color
-    b.fillText(text, x, y)
+
+  _drawFlashlightBeam(ctx, boilX, boilY, radius) {
+    const lightX = this.pointer.x * LOW_RES_W + boilX;
+    const lightY = this.pointer.y * LOW_RES_H + boilY;
+    const grad = ctx.createRadialGradient(lightX, lightY, 14, lightX, lightY, radius);
+    grad.addColorStop(0, 'rgba(240, 232, 208, 0.24)');
+    grad.addColorStop(0.55, 'rgba(135, 128, 94, 0.07)');
+    grad.addColorStop(1, 'rgba(5, 6, 5, 0.80)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, LOW_RES_W, LOW_RES_H);
   }
-  function board(x, y, w, h, color) {
-    rect(color, x, y, w, h)
-    rect('#ffc87652', x, y, w, 2)
-    rect('#100d0b99', x, y + h - 4, w, 4)
-    for (let n = 0; n < 16; n++)
-      rect(
-        '#22170e33',
-        x + rand() * w * 0.75,
-        y + rand() * h,
-        rand() * w * 0.25,
-        1
-      )
-    for (const side of [x + 6, x + w - 6]) oval(coal, side, y + h / 2, 1.8, 1.8)
-  }
-  rect('#211f1d', left, top, right - left, bottom - top)
-  rect(
-    dark ? '#34312d' : kitchen ? '#6f7261' : '#70523d',
-    edge,
-    61,
-    far - edge,
-    337
-  )
-  for (let x = edge; x < far; x += 22) rect('#21140e35', x, 62, 2, 335)
-  for (const [x, X] of [
-    [edge, left],
-    [far, right],
-  ]) {
-    const depth = Math.abs(X - x) / (300 - edge)
-    const lo = 398 + depth * 145,
-      hi = 61 - depth * 190
-    path('#413329', [x, 61, X, hi, X, lo, x, 398])
-    for (let y = 72; y < 400; y += 30)
-      path('#21171077', [x, y, X, y + depth * (y - 253)], 2)
-    path(coal, [x, 398, X, lo], 9)
-  }
-  rect('#382a22', left, 398, right - left, bottom - 398)
-  for (let x = edge - 500; x < far + 550; x += 55)
-    path(
-      '#151517',
-      [x, 399, 300 + ((x - 300) * (bottom - 245)) / 154, bottom],
-      3
-    )
-  for (let y = 405; y < bottom; y += (y - 370) * 0.42)
-    rect('#17151499', left, y, right - left, 2)
-  rect(coal, edge, 384, far - edge, 16)
-  if (cellar) {
-    for (let j = 0; j < 10; j++) {
-      rect('#15171a99', edge, 68 + j * 31, far - edge, 2)
-      for (let i = 0; i < 5; i++)
-        rect('#15171a99', edge + i * 121 + 56 * (j % 2), 68 + j * 31, 2, 31)
-    }
-    for (let j = 0; j < 3; j++) {
-      const y = 110 + j * 31
-      path(coal, [left, y, 364, y, 390, y + 28, 390, 388], 22)
-      path('#695043', [left, y - 6, 366, y - 6, 396, y + 25, 396, 388], 4)
-    }
-    for (let x = 74; x < 260; x += 64) rect(coal, x, 112, 9, 287)
-    for (let y = 118; y < 399; y += 39) rect('#66584a', 75, y, 136, 10)
-  } else if (!corridor) {
-    glow(345, 185, 380, '#ff9d3c99')
-    rect(coal, 214, 89, 257, 217)
-    rect('#fabc68', 227, 99, 231, 193)
-    for (let y = 104; y < 290; y += 25) rect('#a64428', 227, y, 231, 8)
-    rect(coal, 338, 95, 10, 201)
-    for (let n = 0; n < 4; n++) {
-      b.save()
-      b.translate(204 + motion.dx * 0.7, 102 + n * 49 + motion.dy * 0.7)
-      b.rotate(n % 2 ? 0.08 : -0.09)
-      board(0, 0, 278, 38, wood)
-      b.restore()
-    }
-    for (let j = 0; j < 5; j++)
-      path('#ffc07415', [
-        220,
-        131 + j * 31,
-        465,
-        135 + j * 31,
-        105,
-        480 + j * 27,
-        left,
-        465 + j * 23,
-      ])
-    if (kitchen) {
-      for (const x of [48, 122, 478]) board(x, 75, 69, 126, '#575748')
-      rect('#21231f', 45, 309, 508, 78)
-      rect('#aa997d', 45, 306, 508, 6)
-      for (let x = 52; x < 540; x += 83) {
-        board(x, 319, 77, 64, '#47483e')
-        rect(brass, x + 21, 325, 36, 4)
-      }
-      path('#322924', [154, 305, 154, 273, 166, 262, 185, 262, 185, 275], 7)
-      for (let x = 374; x < 528; x += 27) {
-        rect('#342619', x, 270, 21, 36)
-        rect(brass, x + 1, 268, 19, 4)
-      }
-    } else {
-      rect(coal, 45, 74, 125, 317)
-      for (let y = 94; y < 380; y += 70) {
-        for (let x = 51; x < 152; x += 12) {
-          const h = 22 + rand() * 38
-          rect(
-            [wood, '#4e5548', '#594137'][Math.floor(rand() * 3)],
-            x,
-            y + 54 - h,
-            10,
-            h
-          )
-          rect(brass, x, y + 45, 10, 2)
-        }
-        board(46, y + 54, 122, 9, wood)
-      }
-      rect('#36231f', 204, 338, 294, 69)
-      rect('#663c2f', 214, 319, 258, 61)
-      for (let x = 221; x < 476; x += 85) board(x, 369, 80, 23, '#714335')
-    }
-  }
-  if (corridor || (o.mode === 'ending' && o.end === 3)) {
-    const close = o.mode === 'door'
-    b.save()
-    b.translate(300 + motion.dx * 0.7, 247 + motion.dy * 0.7)
-    b.scale(close ? 1.83 : 1, close ? 1.83 : 1)
-    b.translate(-300, -247)
-    rect(coal, 193, 67, 214, 333)
-    rect('#946d43', 204, 78, 192, 314)
-    rect('#39271f', 206, 79, 189, 310)
-    for (const x of [216, 304])
-      for (const y of [95, 256]) {
-        rect('#211916', x, y, 78, 119)
-        board(x + 5, y + 6, 68, 107, '#443125')
-      }
-    for (let i = 0; i < 80; i++)
-      rect('#140e0c42', 210 + rand() * 176, 92 + rand() * 245, 1, rand() * 60)
-    for (const [r, color] of [
-      [11, coal],
-      [9, brass],
-      [6, coal],
-      [2, '#e7af6f'],
-    ])
-      oval(color, 300, 222, r, r)
-    rect(coal, 363, 224, 21, 53)
-    oval(brass, 374, 238, 10, 10)
-    oval(wood, 376, 241, 7, 7)
-    for (let i = 0; i < 14; i++)
-      oval(
-        i % 2 ? brass : coal,
-        352 + i * 4,
-        178 + 17 * Math.sin(i * 0.23),
-        4,
-        2,
-        i * 0.18
-      )
-    rect('#ffbe76', 205, 389, 190, 2)
-    if (o.mode === 'ending')
-      for (let i = 0; i < 2; i++) {
-        b.save()
-        b.translate(300, 224)
-        b.rotate(i ? 0.48 : -0.48)
-        board(-134, -12, 268, 24, '#ae7b33')
-        label('QUARENTENA', -49, 6, 16, coal)
-        b.restore()
-      }
-    b.restore()
-  }
-  if (dark) rect('#080c10a9', left, top, right - left, bottom - top)
-  if (o.mode === 'menu') {
-    rect('#100f12a6', left, top, right - left, bottom - top)
-    glow(348, 217, 265, '#e98f434c')
-    for (let i = 0; i < 94; i++) {
-      const x = rand() * 380 + 85,
-        y = rand() * 310 + 120
-      oval('#fbd48c64', x, y, 0.4 + rand() * 0.9, 0.55)
-    }
-    // A receiver, a loose wire and the empty chair in front of the player.
-    path('#131414', [
-      left,
-      475,
-      530,
-      460,
-      right,
-      505,
-      right,
-      bottom,
-      left,
-      bottom,
-    ])
-    board(37, 382, 211, 88, '#39291e')
-    rect(coal, 44, 390, 197, 71)
-    rect('#a26a37', 52, 397, 118, 21)
-    for (let j = 0; j < 28; j++)
-      rect('#302219', 55 + j * 4, 398, 1, j % 4 ? 7 : 14)
-    rect('#f6c773', 128, 396, 2, 24)
-    for (let j = 0; j < 7; j++) rect('#3d3329', 53, 425 + j * 4, 118, 2)
-    for (const x of [194, 224]) oval('#604331', x, 434, 12, 12)
-    oval('#f7af5c', 223, 407, 3, 3)
-    path(coal, [73, 382, 58, 298, 23, 250], 3)
-    path(coal, [187, 469, 259, 484, 280, 489, 329, 487, 391, 501], 3)
-    for (let i = 0; i < 4; i++) board(370 + i * 37, 389, 12, 199, '#211c18')
-    board(355, 359, 163, 38, '#30231d')
-    board(352, 504, 164, 25, '#201c18')
-    return
-  }
-  if (o.mode === 'door') {
-    rect('#090a0bf5', left, top, right - left, bottom - top)
-    glow(300, 210, 150, '#70341929')
-    oval('#b57842', 300, 201, 3, 3)
-  }
-  if (o.mode === 'tv') {
-    rect('#111516ac', left, top, right - left, bottom - top)
-    glow(280, 245, 356, '#c9cc9266')
-    path(coal, [205, 40, 298, 130, 385, 19], 5)
-    board(37, 417, 526, 46, wood)
-    rect(coal, 69, 117, 461, 302)
-    board(74, 119, 451, 284, wood)
-    rect(coal, 87, 133, 353, 257)
-    b.save()
-    b.beginPath()
-    b.roundRect(100, 146, 326, 230, 37)
-    b.clip()
-    rect('#768275', 100, 145, 326, 234)
-    for (let i = 0; i < 5000; i++)
-      rect(
-        rand() > 0.5 ? '#e2e2ca2e' : '#17191136',
-        100 + rand() * 326,
-        145 + rand() * 230,
-        rand() * 8,
-        1.6
-      )
-    glow(264, 225, 127, '#e7e7bb9e')
-    path('#222920', [
-      148,
-      329,
-      167,
-      283,
-      229,
-      261,
-      244,
-      250,
-      288,
-      251,
-      304,
-      263,
-      368,
-      284,
-      384,
-      333,
-    ])
-    rect('#30352a', 246, 234, 40, 43)
-    oval('#202721', 265, 212, 44, 58)
-    oval('#202721', 224, 217, 7, 12)
-    oval('#202721', 305, 217, 7, 12)
-    path('#444b3b', [
-      286,
-      173,
-      302,
-      199,
-      295,
-      232,
-      277,
-      252,
-      263,
-      254,
-      283,
-      230,
-      278,
-      202,
-    ])
-    path('#879379', [236, 211, 251, 209, 254, 212], 2)
-    path('#879379', [276, 211, 292, 210], 2)
-    path('#888f76', [227, 262, 265, 283, 302, 262, 270, 315, 259, 315])
-    path('#21231d', [
-      257,
-      281,
-      272,
-      281,
-      270,
-      298,
-      277,
-      321,
-      254,
-      321,
-      261,
-      298,
-    ])
-    for (let i = 0; i < 9; i++)
-      rect(
-        '#e8e5cc44',
-        100 + rand() * 120,
-        156 + rand() * 145,
-        182 + rand() * 31,
-        1 + rand() * 3
-      )
-    rect('#252d25', 100, 310, 326, 39)
-    label('BOLETIM  /  0' + (o.day || 1), 157, 337, 23, '#c9d6b6')
-    rect('#dfd7c288', 100, 150 + ((motion.step * 19) % 215), 326, 4)
-    for (let y = 146; y < 376; y += 4) rect('#18201877', 100, y, 326, 1.25)
-    b.restore()
-    for (const y of [175, 240]) {
-      oval(coal, 483, y, 27, 27)
-      oval('#937352', 483, y, 22, 22)
-      path('#36271b', [473, y + 16, 493, y - 16], 7)
-    }
-    for (let y = 283; y < 363; y += 7) rect(coal, 450, y, 60, 4)
-    oval('#e3894d', 483, 380, 4, 4)
-  }
-  if (o.mode === 'house' && corridor && o.cat) {
-    const x = left + (right - left) * 0.82
-    blackCat(oval, path, x - 47, 349)
-    rect('#9b7549', x - 24, 403, 51, 54)
-    oval('#b9ac84', x + 2, 402, 26, 7)
-    label('RAÇÃO', x - 19, 434, 14, coal)
-  }
-  if (o.mode === 'house' && kitchen) {
-    board(left, 441, right - left, 134, '#39261e')
-    const x = left + (right - left) * 0.82
-    const mug = left + (right - left) * 0.68
-    oval('#d2bea0', mug + 27, 424, 20, 19)
-    oval(wood, mug + 27, 424, 14, 13)
-    rect('#bba37e', mug - 26, 397, 52, 55)
-    oval('#e4d7bc', mug, 397, 26, 7)
-    oval('#37241a', mug, 397, 23, 5)
-    label('CAFÉ', mug - 17, 433, 14, coal)
-    b.save()
-    b.translate(x, 453)
-    oval(coal, -11, 0, 65, 11)
-    path('#241d11', [
-      -30,
-      0,
-      -30,
-      -94,
-      -12,
-      -121,
-      -12,
-      -159,
-      12,
-      -159,
-      12,
-      -121,
-      30,
-      -94,
-      30,
-      0,
-    ])
-    rect('#6d3a19', -25, -90, 50, 84)
-    rect('#cea56d', -27, -77, 54, 53)
-    label('KOMBUCHA', -24, -49, 10, '#422515')
-    rect('#ffd88e77', -20, -95, 4, 83)
-    rect('#ffd88e77', -9, -146, 3, 25)
-    board(-15, -163, 30, 11, rust)
-    b.restore()
-  }
-  if (o.mode === 'death') {
-    glow(288, 302, 260, '#b13b2899')
-    if (p?.v) {
-      oval(coal, 147, 329, 43, 36)
-      path(coal, [179, 331, 265, 291, 323, 354, 401, 283, 493, 343], 37)
-      path(coal, [241, 325, 191, 271, 144, 303], 16)
-      for (let i = 0; i < 8; i++)
-        path('#d69a6e', [222 + i * 13, 277, 212 + i * 13, 255 - rand() * 44], 2)
-    } else
-      for (const x of [148, 283, 418]) {
-        b.save()
-        b.translate(x, 324)
-        b.rotate(0.36)
-        path('#121518', [
-          -54,
-          139,
-          -55,
-          -47,
-          -29,
-          -115,
-          18,
-          -119,
-          51,
-          -68,
-          46,
-          138,
-        ])
-        path('#5a5851', [
-          -44,
-          119,
-          -43,
-          -47,
-          -25,
-          -105,
-          11,
-          -110,
-          30,
-          -74,
-          -16,
-          -61,
-        ])
-        path('#999383', [0, -98, 5, 124], 2)
-        rect('#c8ad82', -20, 72, 38, 25)
-        b.restore()
-      }
-  }
-  if (o.mode === 'ending' && o.end === 2)
+
+  _drawRoomBackdrop(ctx, room, ox, oy, step, hasCat, kombuchaReady) {
+    // Perspectiva de parede e teto
+    ctx.fillStyle = '#151812';
+    ctx.fillRect(18 + ox, 12 + oy, 444, 246);
+
+    // Linhas de perspectiva do canto da sala
+    ctx.strokeStyle = '#25291f';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(44 + ox, 26 + oy);
+    ctx.moveTo(LOW_RES_W, 0);
+    ctx.lineTo(436 + ox, 26 + oy);
+    ctx.moveTo(44 + ox, 26 + oy);
+    ctx.lineTo(44 + ox, 232 + oy);
+    ctx.moveTo(436 + ox, 26 + oy);
+    ctx.lineTo(436 + ox, 232 + oy);
+    ctx.stroke();
+
+    // Janela vedada por tábuas à esquerda com frestas de luz solar
+    ctx.fillStyle = '#2a2417';
+    ctx.fillRect(58 + ox, 40 + oy, 92, 118);
+    ctx.fillStyle = '#c4934b';
+    ctx.fillRect(60 + ox, 64 + oy, 88, 2);
+    ctx.fillRect(60 + ox, 98 + oy, 88, 2);
+    ctx.fillRect(60 + ox, 132 + oy, 88, 2);
+
+    ctx.fillStyle = '#0f100d';
     for (let i = 0; i < 5; i++) {
-      const x = 73 + i * 111,
-        y = 219 + rand() * 80
-      oval(coal, x, y, 52, 79)
-      oval(coal, x, y + 170, 89, 137)
-      for (const dx of [-19, 19]) oval('#d5975f', x + dx, y, 5, 2)
+      ctx.fillRect(52 + ox, 44 + i * 23 + oy, 104, 13);
+      // Cabeças de pregos
+      ctx.fillStyle = '#5a5f49';
+      ctx.fillRect(56 + ox, 49 + i * 23 + oy, 2, 2);
+      ctx.fillRect(150 + ox, 49 + i * 23 + oy, 2, 2);
+      ctx.fillStyle = '#0f100d';
     }
-  if (o.mode === 'ending' && o.end === 4) {
-    board(96, 208, 407, 154, wood)
-    rect(coal, 111, 222, 376, 123)
-    for (let i = 0; i < 26; i++) rect('#493c2a', 127 + 6 * i, 235, 3, 98)
-    rect('#bf8d52', 303, 238, 165, 40)
-    for (let i = 0; i < 32; i++) rect(coal, 309 + i * 5, 240, 1, i % 5 ? 8 : 17)
-    for (let x = 327; x < 473; x += 55) oval('#6d6151', x, 309, 20, 20)
-    path(coal, [467, 208, 467, 171, 443, 147], 6)
-    path(coal, [397, 114, 346, 77], 6)
-  }
-  for (let i = 0; i < 205; i++)
-    rect(
-      '#ffdd962d',
-      left + rand() * (right - left),
-      rand() * 465,
-      rand() * 2,
-      1.6
-    )
-}
 
-// Anatomical plates share the resident's palette. Light and movement are applied
-// in the fragment shader, so the underlying evidence is stable between frames.
-function physical({
-  motion,
-  b,
-  rect,
-  oval,
-  path,
-  skin,
-  hair,
-  odd,
-  alt,
-  z,
-  rand,
-  left,
-  top,
-  width,
-  height,
-}) {
-  const { step, frozen } = motion
-  const jaw = frozen ? 0 : [0, 3, 4, 0, -2, 1, 0, 0, 2][step % 9]
-  const shade = '#733d30',
-    bone = '#dbc196',
-    ink = '#24191a',
-    red = '#992d26'
-  rect('#141515', left, top, width, height)
-  const flesh = b.createRadialGradient(285, 250, 25, 300, 300, 300)
-  flesh.addColorStop(0, skin)
-  flesh.addColorStop(0.82, shade)
-  flesh.addColorStop(1, '#21181a')
-  if (z < 2) oval(flesh, 300, 300, 313, 310)
-  if (z === 0) {
-    for (const x of [258, 342]) oval(shade, x, 164, 23, 10)
-    path(shade, [178, 214, 138, 241, 99, 324], 5)
-    path(shade, [421, 214, 462, 241, 501, 324], 5)
-    oval('#803b33', 300, 307, 181, 93)
-    oval(ink, 300, 308, 168, 71)
-    oval(odd && alt ? red : '#af6052', 300, 262, 137, 30)
-    oval('#a64c48', 300, 350, 112, 21)
-    for (let i = 0; i < 8; i++) {
-      const x = 300 + (i - 3.5) * 34,
-        dy = (i - 3.5) ** 2 * 1.7
-      b.save()
-      b.translate(x, 300)
-      if (!odd) b.rotate((rand() - 0.5) * 0.25)
-      for (const row of [-1, 1]) {
-        const y = row === 1 ? 24 + jaw - dy * 0.5 : -51 + dy
-        const h = row === 1 ? 33 - dy * 0.4 : 55 - dy * 0.6
-        b.fillStyle = odd && !alt ? '#fffefa' : bone
-        b.beginPath()
-        b.roundRect(-16, y, 32, h - (odd ? 0 : rand() * 8), 7)
-        b.fill()
-        rect('#fff5cb70', -12, y + 7, 4, h * 0.4)
-      }
-      b.restore()
+    // Porta principal à direita
+    ctx.fillStyle = '#11120f';
+    ctx.fillRect(344 + ox, 32 + oy, 82, 200);
+    ctx.strokeStyle = '#383d2e';
+    ctx.strokeRect(344 + ox, 32 + oy, 82, 200);
+    // Lente do olho mágico na porta
+    ctx.fillStyle = '#6c6648';
+    ctx.beginPath();
+    ctx.arc(385 + ox, 108 + oy, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Mesa baixa com garrafa de Kombucha e rádio
+    ctx.fillStyle = '#141511';
+    ctx.fillRect(54 + ox, 194 + oy, 110, 56);
+    if (kombuchaReady) {
+      ctx.fillStyle = '#7c6538';
+      ctx.fillRect(82 + ox, 174 + oy, 10, 20);
+      ctx.fillStyle = '#c8b894';
+      ctx.fillRect(84 + ox, 170 + oy, 6, 4);
     }
-    if (!odd && !alt) oval('#766b58', 181, 287, 11, 9)
-    if (!odd && alt)
-      for (let i = 0; i < 13; i++)
-        path('#4c3027', [241 + i * 9, 379, 237 + i * 9, 388 + rand() * 8], 2)
-    if (odd && alt) {
-      path(red, [331, 252, 336, 294, 332, 310, 337, 356, 342, 304, 340, 253])
-      oval(red, 337, 356, 5, 9)
+
+    // Gato preto no canto se abrigado (olhos brilhando no ritmo 11 FPS)
+    if (hasCat) {
+      const catBob = (step % 4 === 0) ? 1 : 0;
+      ctx.fillStyle = '#070807';
+      ctx.beginPath();
+      ctx.ellipse(322 + ox, 224 + oy + catBob, 12, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(316 + ox, 213 + oy + catBob, 7, 0, Math.PI * 2);
+      ctx.fill();
+      // Orelhas pontudas
+      ctx.beginPath();
+      ctx.moveTo(311 + ox, 209 + oy + catBob);
+      ctx.lineTo(312 + ox, 202 + oy + catBob);
+      ctx.lineTo(316 + ox, 207 + oy + catBob);
+      ctx.moveTo(317 + ox, 207 + oy + catBob);
+      ctx.lineTo(321 + ox, 202 + oy + catBob);
+      ctx.lineTo(322 + ox, 209 + oy + catBob);
+      ctx.fill();
+      // Olhos amarelos
+      ctx.fillStyle = '#d4b459';
+      ctx.fillRect(313 + ox, 212 + oy + catBob, 2, 2);
+      ctx.fillRect(318 + ox, 212 + oy + catBob, 2, 2);
     }
-  } else if (z === 1) {
-    path(shade, [299, 252, 273, 389, 312, 409, 336, 394], 6)
-    for (const x of [193, 407]) {
-      oval('#542e29', x, 301, 97, 62)
-      oval(odd && alt ? '#cf6758' : '#d4c4a3', x, 300, 83, 38)
-      if (odd && alt)
-        for (let i = 0; i < 20; i++) {
-          const side = i % 2 ? 1 : -1,
-            y = rand() * 48 + 276
-          path(
-            red,
-            [
-              x + side * 68,
-              y,
-              x + side * 56,
-              y + 5,
-              x + side * 42,
-              y - 3,
-              x + side * 32,
-              y + 2,
-            ],
-            2
-          )
-        }
-      b.save()
-      b.translate(
-        frozen
-          ? 0
-          : motion.dx * 0.62 + (odd && !alt ? (step % 2 ? 10 : -10) : 0),
-        motion.dy * 0.5
-      )
-      oval('#615e3c', x, 300, 34, 36)
-      oval(ink, x, 300, 20, 24)
-      oval('#fffbd5', x - 12, 288, 7, 7)
-      b.restore()
-      if (!frozen && (step + (x === 193 ? 1 : 0)) % 41 === 39)
-        oval(shade, x, 300, 84, 40)
-      path(hair, [x - 92, 249, x - 55, 220, x + 28, 216, x + 88, 238], 15)
-      if (!odd && alt)
-        path('#ffe6bb', [x - 46, 327, x - 20, 334, x + 23, 334, x + 56, 325], 4)
-      if (!odd && !alt)
-        path(
-          '#563932',
-          [x - 74, 350, x - 37, 376, x + 21, 380, x + 71, 356],
-          11
-        )
-    }
-  } else if (z === 2) {
-    oval(flesh, 300, 397, 151, 166)
-    oval(flesh, 152, 373, 43, 98, -0.55)
-    for (let i = 0; i < 4; i++) {
-      const x = 199 + 68 * i,
-        y = [171, 143, 169, 220][i]
-      oval(skin, x, y + 137, 34, 150)
-      rect(skin, x - 33, y + 24, 66, 196)
-      oval('#ddac86', x, y + 38, 25, !odd && alt ? 16 : 35)
-      if (odd && !alt)
-        for (let j = 0; j < 37; j++)
-          oval(
-            '#292019',
-            x + rand() * 38 - 19,
-            y + rand() * 10 + 12,
-            rand() * 5,
-            rand() * 7
-          )
-      for (let j = 0; j < 3; j++)
-        path(
-          shade,
-          [
-            x - 22,
-            y + 101 + j * 5,
-            x + 6,
-            y + 108 + j * 5,
-            x + 23,
-            y + 101 + j * 5,
-          ],
-          2
-        )
-      if (odd && alt)
-        for (let j = 0; j < 21; j++) {
-          const u = x + rand() * 44 - 22,
-            v = y + 78 + rand() * 90
-          path(j % 2 ? '#a44732' : '#99927b', [
-            u,
-            v,
-            u + 9,
-            v - 4,
-            u + 6,
-            v + 16,
-            u - 5,
-            v + 9,
-          ])
-        }
-      if (!odd && !alt)
-        for (let j = 0; j < 7; j++)
-          oval(
-            '#514034a8',
-            x + rand() * 27 - 19,
-            y + rand() * 47 + 91,
-            rand() * 11,
-            6
-          )
-    }
-  } else if (z === 3) {
-    path('#535747', [44, 570, 132, 149, 428, 51, 576, 442, 543, 588])
-    oval(flesh, 230, 383, 178, 213, 0.4)
-    oval(flesh, 369, 187, 95, 231, 0.64)
-    path(skin, [165, 287, 255, 148, 388, 252, 355, 423, 231, 464])
-    path(shade, [183, 209, 239, 284, 306, 313, 351, 395], 10)
-    if (odd && alt)
-      for (let i = 0; i < 130; i++) {
-        const x = 214 + rand() * 126,
-          y = 288 + (x - 266) * 0.79 + rand() * 52
-        path('#e2dcb3', [x, y, x + 5, y - 13, x + 16, y - 20], 1 + rand() * 3)
-      }
-    if (!odd) {
-      if (alt) oval('#aa352a70', 276, 310, 107, 53, 0.61)
-      for (let i = 0; i < 96; i++) {
-        const x = 209 + rand() * 145,
-          y = 285 + (x - 260) * 0.65 + rand() * 34
-        path(hair, [x, y, x - 11, y + 13, x - 7, y + 26], 1.6)
-      }
-      if (!alt)
-        for (let i = 0; i < 13; i++)
-          oval('#f8e3b89a', 184 + rand() * 142, 300 + rand() * 83, 2, 7)
-    }
-  } else if (z === 4) {
-    oval(flesh, 423, 282, 242, 301)
-    oval(skin, 291, 298, 127, 176, 0.24)
-    oval(shade, 290, 279, 102, 139, 0.21)
-    path(
-      '#ce916d',
-      [233, 289, 236, 219, 290, 176, 351, 196, 370, 259, 332, 367, 286, 399],
-      18
-    )
-    oval('#482b23', 290, 299, 62, 77)
-    oval(ink, 300, 300, 40, 49)
-    oval(skin, 243, 337, 27, 42, -0.3)
-    if (odd) {
-      if (alt) path('#301f1a', [291, 322, 314, 321, 292, 412])
-      b.save()
-      if (!frozen)
-        b.translate(
-          Math.round(Math.sin(step * 0.58) * 10),
-          Math.round(Math.cos(step * 0.37) * 12)
-        )
-      for (const dir of [-1, 1])
-        for (let i = -1; i <= 1; i++)
-          path(
-            '#c69252',
-            [
-              300,
-              300 + i * 9,
-              300 + dir * 16,
-              294 + i * 11,
-              300 + dir * 22,
-              300 + i * 13,
-            ],
-            2
-          )
-      oval('#92542c', 300, 300, 11, 19)
-      oval('#221711', 300, 282, 8, 7)
-      rect(ink, 299, 285, 2, 31)
-      b.restore()
-    } else if (!alt)
-      for (let i = 0; i < 25; i++)
-        oval('#bd8240', 311 + rand() * 29, 336 + rand() * 28, rand() * 6, 4)
+
+    this._drawHatching(ctx, 20 + ox, 14 + oy, 440, 240, 0.35, 9, 0.22);
+
+    ctx.fillStyle = '#6f774c';
+    ctx.font = '9px monospace';
+    ctx.fillText(`SETOR // ${String(room || 'SALA').toUpperCase()}`, 28 + ox, 26 + oy);
   }
-  const scratch = mulberry32(102 + z)
-  for (let i = 0; i < 1450; i++) {
-    const x = scratch() * 580,
-      y = scratch() * 580
-    rect(
-      i % 4 ? '#23181143' : '#efdbb354',
-      x,
-      y,
-      scratch() * 4 + 0.7,
-      scratch() * 5 + 0.5
-    )
+
+  _drawPorchBackdrop(ctx, ox, oy, step) {
+    // Céu noturno sufocante e postes tortos vistos pelo olho mágico
+    ctx.fillStyle = '#121510';
+    ctx.fillRect(0, 0, LOW_RES_W, LOW_RES_H);
+
+    // Casas vizinhas em silhueta
+    ctx.fillStyle = '#090a09';
+    ctx.fillRect(30 + ox, 86 + oy, 110, 120);
+    ctx.fillRect(330 + ox, 74 + oy, 120, 130);
+
+    // Poste de luz piscando em stop-motion
+    ctx.fillStyle = '#1e2119';
+    ctx.fillRect(118 + ox, 34 + oy, 5, 170);
+    if (step % 17 !== 0) {
+      const lampGrad = ctx.createRadialGradient(120 + ox, 38 + oy, 2, 120 + ox, 38 + oy, 55);
+      lampGrad.addColorStop(0, 'rgba(220, 195, 130, 0.45)');
+      lampGrad.addColorStop(1, 'rgba(18, 21, 16, 0)');
+      ctx.fillStyle = lampGrad;
+      ctx.fillRect(65 + ox, 0, 110, 95);
+    }
   }
-  const beam = b.createRadialGradient(300, 300, 100, 300, 300, 286)
-  beam.addColorStop(0, '#ffe9ae0c')
-  beam.addColorStop(0.7, '#10111244')
-  beam.addColorStop(1, '#0d1010fa')
-  rect(beam, left, top, width, height)
+
+  _drawEmergencyTV(ctx, ox, oy, step) {
+    const cx = 240 + ox;
+    const cy = 132 + oy;
+
+    // Gabinete pesado da TV de tubo
+    ctx.fillStyle = '#11120f';
+    ctx.fillRect(cx - 98, cy - 72, 196, 144);
+    ctx.strokeStyle = '#3c4130';
+    ctx.strokeRect(cx - 98, cy - 72, 196, 144);
+
+    // Tela CRT
+    ctx.fillStyle = '#262b1f';
+    ctx.fillRect(cx - 86, cy - 60, 142, 114);
+
+    // Silhueta anatômica do âncora na transmissão
+    const jitter = (step % 2 === 0) ? -1 : 1;
+    ctx.fillStyle = '#7f895c';
+    ctx.beginPath();
+    ctx.ellipse(cx - 15 + jitter, cy - 18, 16, 21, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx - 15, cy + 32, 34, 24, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    // Óculos e boca falando em stop-motion
+    ctx.fillStyle = '#121410';
+    ctx.fillRect(cx - 26 + jitter, cy - 22, 9, 5);
+    ctx.fillRect(cx - 13 + jitter, cy - 22, 9, 5);
+    ctx.fillRect(cx - 21 + jitter, cy - 7, 12, (step % 3 === 0) ? 4 : 2);
+
+    // Faixa de interferência rolando
+    ctx.fillStyle = 'rgba(220, 212, 188, 0.35)';
+    ctx.fillRect(cx - 86, cy - 56 + ((step * 23) % 104), 142, 4);
+
+    // Botões giratórios da TV à direita
+    ctx.fillStyle = '#474c39';
+    ctx.beginPath();
+    ctx.arc(cx + 76, cy - 32, 9, 0, Math.PI * 2);
+    ctx.arc(cx + 76, cy - 4, 9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  _drawAnatomicalPortrait(ctx, char, step, px, py, boilX, boilY, isPeephole) {
+    const rng = mulberry32((char.seed || 77) + 303);
+    const app = char.appearance || {};
+    const sym = char.symptoms || {};
+
+    // Eixos articulados independentes em stop-motion (11 FPS)
+    const torsoY = Math.sin(step * 0.52) * 2.4;
+    const headX = Math.cos(step * 0.34) * 1.8 + boilX * 0.5;
+    const headY = Math.sin(step * 0.52 - 0.6) * 2.8 + boilY * 0.5;
+    const scale = isPeephole ? 1.18 : 1.0;
+
+    ctx.save();
+    ctx.translate(240 + px, 134 + py + (isPeephole ? 12 : 0));
+    ctx.scale(scale, scale);
+
+    // 1. Tórax e ombros pesados com dobras de roupa
+    ctx.save();
+    ctx.translate(0, torsoY);
+    ctx.fillStyle = app.coat === 'hazmat' ? '#6d6944' : app.coat === 'scrubs' ? '#495a4c' : '#1f2219';
+    ctx.beginPath();
+    ctx.moveTo(-108, 140);
+    ctx.quadraticCurveTo(-96, 56, -42, 44);
+    ctx.lineTo(42, 44);
+    ctx.quadraticCurveTo(96, 56, 108, 140);
+    ctx.closePath();
+    ctx.fill();
+
+    // Gola e dobras do casaco
+    ctx.strokeStyle = '#0d0e0b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-34, 46);
+    ctx.lineTo(-12, 92);
+    ctx.lineTo(0, 138);
+    ctx.moveTo(34, 46);
+    ctx.lineTo(12, 92);
+    ctx.stroke();
+
+    this._drawHatching(ctx, -95, 45, 190, 95, 0.4, 6, 0.35);
+
+    // Pescoço com tendões marcados
+    ctx.fillStyle = '#5e5842';
+    ctx.beginPath();
+    ctx.moveTo(-22, 16);
+    ctx.lineTo(-26, 54);
+    ctx.lineTo(26, 54);
+    ctx.lineTo(22, 16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#1b1d15';
+    ctx.beginPath();
+    ctx.moveTo(-9, 22);
+    ctx.lineTo(-13, 50);
+    ctx.moveTo(9, 22);
+    ctx.lineTo(13, 50);
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Cabeça Esculpida (crânio, maçãs do rosto, mandíbula articulada)
+    ctx.save();
+    ctx.translate(headX, headY);
+
+    const isElongated = app.face === 'elongated';
+    const isRound = app.face === 'round';
+    const isSquare = app.face === 'square';
+    const w = isElongated ? 40 : isRound ? 54 : isSquare ? 50 : 45;
+    const h = isElongated ? 76 : isRound ? 60 : 65;
+
+    // Silhueta craniana anatômica (testa + zigomático + queixo)
+    ctx.fillStyle = isElongated ? '#b5ad96' : '#968a6f';
+    ctx.beginPath();
+    ctx.moveTo(0, -h);
+    ctx.bezierCurveTo(w * 0.95, -h, w * 1.05, -h * 0.25, w * 0.96, 0);
+    ctx.bezierCurveTo(w * 0.92, h * 0.35, w * (isSquare ? 0.82 : 0.62), h * 0.78, 0, h);
+    ctx.bezierCurveTo(-w * (isSquare ? 0.82 : 0.62), h * 0.78, -w * 0.92, h * 0.35, -w * 0.96, 0);
+    ctx.bezierCurveTo(-w * 1.05, -h * 0.25, -w * 0.95, -h, 0, -h);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sombra chiaroscuro profunda no lado direito do rosto
+    ctx.fillStyle = 'rgba(10, 11, 9, 0.56)';
+    ctx.beginPath();
+    ctx.moveTo(4, -h + 2);
+    ctx.bezierCurveTo(w * 0.95, -h, w * 1.04, -h * 0.2, w * 0.94, 4);
+    ctx.bezierCurveTo(w * 0.86, h * 0.4, w * 0.65, h * 0.78, 0, h - 1);
+    ctx.quadraticCurveTo(14, 12, 4, -h + 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Hachuras de gravura nas bochechas e testa
+    this._drawHatching(ctx, 2, -h + 8, w, h * 1.8, -0.35, 5, 0.32);
+
+    // Orelhas com detalhe de hélice
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = side === 1 ? '#57503c' : '#857960';
+      ctx.beginPath();
+      ctx.ellipse(side * (w - 1), -2, 6, 15, side * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Órbitas oculares profundas + olheiras
+    const blink = (step % 27 === 0) || (step % 27 === 1);
+    const pupilTwitch = sym.eyes
+      ? ((step % 2 === 0) ? -2.8 : 2.8)
+      : (this.pointer.x - 0.5) * 3.2;
+
+    for (const side of [-1, 1]) {
+      const ex = side * 18;
+      const ey = -14;
+
+      // Cavidade ocular sombreada
+      ctx.fillStyle = '#171913';
+      ctx.beginPath();
+      ctx.ellipse(ex, ey + 1, 13, 9, side * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sobrancelha expressiva
+      ctx.strokeStyle = '#11120e';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(ex - 11, ey - 8 + (side * -1.2));
+      ctx.lineTo(ex + 11, ey - 10 + (side * 1.2));
+      ctx.stroke();
+
+      if (!blink) {
+        // Esclera
+        ctx.fillStyle = sym.eyes ? '#ab2626' : '#dfd8c3';
+        ctx.beginPath();
+        ctx.ellipse(ex, ey, 9.5, 5.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Íris e pupila
+        ctx.fillStyle = '#2d2b20';
+        ctx.beginPath();
+        ctx.arc(ex + pupilTwitch, ey, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#070807';
+        ctx.beginPath();
+        ctx.arc(ex + pupilTwitch, ey, 1.9, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Reflexo minúsculo da lanterna
+        ctx.fillStyle = '#f2ede0';
+        ctx.fillRect(ex + pupilTwitch - 1, ey - 2, 1.5, 1.5);
+      } else {
+        // Pálpebra fechada
+        ctx.strokeStyle = '#0d0e0b';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(ex - 9, ey);
+        ctx.lineTo(ex + 9, ey + 1);
+        ctx.stroke();
+      }
+    }
+
+    // Nariz esculpido com ponte e narinas
+    ctx.strokeStyle = '#171913';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-2, -14);
+    ctx.lineTo(-6, 9);
+    ctx.lineTo(2, 13);
+    ctx.lineTo(7, 10);
+    ctx.stroke();
+
+    // Sulcos nasolabiais
+    ctx.strokeStyle = 'rgba(18, 20, 15, 0.65)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-14, 8);
+    ctx.quadraticCurveTo(-22, 22, -19, 34);
+    ctx.moveTo(14, 8);
+    ctx.quadraticCurveTo(22, 22, 19, 34);
+    ctx.stroke();
+
+    // Boca e mandíbula articulada (abre ao falar ou se for Visitante sorrindo)
+    const talkingOpen = this.sceneState.isTalking && (step % 2 === 0);
+    const wideSmile = Boolean(sym.teeth) || Boolean(char.is_alpha);
+    const mouthW = wideSmile ? 23 : 16;
+    const mouthH = talkingOpen ? 10 : wideSmile ? 9 : 3;
+
+    ctx.fillStyle = '#10110e';
+    ctx.beginPath();
+    ctx.ellipse(0, 26, mouthW, mouthH, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (mouthH >= 6) {
+      ctx.fillStyle = sym.teeth ? '#f5f2ea' : '#9c9274';
+      const stepTooth = sym.teeth ? 4.2 : 4.8;
+      for (let tx = -mouthW + 4; tx <= mouthW - 6; tx += stepTooth) {
+        const th = sym.teeth ? 3.8 : 2.2 + rng() * 2.2;
+        ctx.fillRect(tx, 26 - mouthH + 1, 3.2, th);
+        ctx.fillRect(tx, 26 + mouthH - th - 1, 3.2, th);
+      }
+    }
+
+    // Cabelo / Capuz / Capacete
+    this._drawHairAndHeadgear(ctx, app, w, h);
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  _drawHairAndHeadgear(ctx, app, w, h) {
+    const hair = app.hair || 'short';
+    if (hair === 'bald') return;
+
+    ctx.fillStyle = hair === 'white_bun' ? '#b8b09c' : hair === 'helmet' ? '#5c593b' : '#12130f';
+
+    if (hair === 'helmet') {
+      ctx.beginPath();
+      ctx.arc(0, -14, w + 8, Math.PI, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#8fa089';
+      ctx.fillRect(-w + 8, -26, (w - 8) * 2, 18);
+      return;
+    }
+
+    // Topo e laterais do cabelo em mechas irregulares
+    ctx.beginPath();
+    ctx.moveTo(-w - 2, -6);
+    ctx.bezierCurveTo(-w - 4, -h - 14, w + 4, -h - 14, w + 2, -6);
+    ctx.lineTo(w - 2, -26);
+    ctx.quadraticCurveTo(0, -h + 14, -w + 2, -26);
+    ctx.closePath();
+    ctx.fill();
+
+    if (hair === 'long' || hair === 'bob') {
+      const len = hair === 'long' ? 54 : 24;
+      ctx.fillRect(-w - 4, -12, 10, len);
+      ctx.fillRect(w - 6, -12, 10, len);
+    } else if (hair === 'bun' || hair === 'white_bun') {
+      ctx.beginPath();
+      ctx.arc(0, -h - 6, 14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Cenas Macro Exclusivas para Inspeção Física
+  _drawMacroInspectionScene(ctx, char, zoomTarget, step, px, py, boilX, boilY) {
+    const sym = char.symptoms || {};
+    const cx = 240 + px * 0.4 + boilX;
+    const cy = 135 + py * 0.4 + boilY;
+
+    ctx.fillStyle = '#141511';
+    ctx.fillRect(0, 0, LOW_RES_W, LOW_RES_H);
+
+    if (zoomTarget === 'mouth') {
+      // Close-up macro da boca aberta com lanterna
+      ctx.fillStyle = '#7c6e56';
+      ctx.fillRect(60, 20, 360, 230);
+      this._drawHatching(ctx, 60, 20, 360, 230, 0.3, 6, 0.35);
+
+      // Lábios rachados e cavidade bucal
+      ctx.fillStyle = '#261816';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 128, 66, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Gengivas (sangrando se sintoma ativo)
+      ctx.fillStyle = sym.teeth ? '#8f2222' : '#4d332d';
+      ctx.fillRect(cx - 108, cy - 52, 216, 22);
+      ctx.fillRect(cx - 108, cy + 30, 216, 22);
+
+      // Fileiras de dentes individuais
+      const count = 12;
+      const toothW = 16;
+      for (let i = 0; i < count; i++) {
+        const tx = cx - (count * toothW) / 2 + i * toothW;
+        const jitterH = sym.teeth ? 0 : ((i * 7) % 6) - 2;
+        const gap = sym.teeth ? 1 : 2.5;
+        ctx.fillStyle = sym.teeth ? '#f6f3eb' : (i === 3 ? '#595548' : '#b8ac8a');
+        ctx.fillRect(tx + gap, cy - 34, toothW - gap * 2, 26 + jitterH);
+        ctx.fillRect(tx + gap, cy + 8 - jitterH, toothW - gap * 2, 26 + jitterH);
+      }
+    } else if (zoomTarget === 'eyes') {
+      // Close-up macro de um olho gigante
+      ctx.fillStyle = '#7e725a';
+      ctx.fillRect(40, 15, 400, 240);
+      this._drawHatching(ctx, 40, 15, 400, 240, -0.35, 6, 0.38);
+
+      // Esclera gigante
+      ctx.fillStyle = sym.eyes ? '#b22929' : '#e2dbc6';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 148, 72, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Vasos sanguíneos ramificados se houver sintoma
+      if (sym.eyes) {
+        ctx.strokeStyle = '#5e0e0e';
+        ctx.lineWidth = 2;
+        for (let v = 0; v < 10; v++) {
+          const ang = (v / 10) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ang) * 135, cy + Math.sin(ang) * 64);
+          ctx.lineTo(cx + Math.cos(ang + 0.15) * 75, cy + Math.sin(ang + 0.15) * 38);
+          ctx.stroke();
+        }
+      }
+
+      // Íris e pupila com micro-espasmos
+      const twitch = sym.eyes ? ((step % 2 === 0) ? -11 : 11) : (this.pointer.x - 0.5) * 26;
+      ctx.fillStyle = '#383426';
+      ctx.beginPath();
+      ctx.arc(cx + twitch, cy, 46, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#070807';
+      ctx.beginPath();
+      ctx.arc(cx + twitch, cy, 22, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Brilho da lanterna na córnea
+      ctx.fillStyle = '#f5f1e4';
+      ctx.beginPath();
+      ctx.arc(cx + twitch - 14, cy - 14, 7, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (zoomTarget === 'hands') {
+      // Close-up macro das mãos e pontas dos dedos
+      ctx.fillStyle = '#12130f';
+      ctx.fillRect(0, 0, LOW_RES_W, LOW_RES_H);
+
+      for (let f = 0; f < 4; f++) {
+        const fx = 115 + f * 64 + boilX;
+        const fy = 68 + Math.abs(f - 1.5) * 14 + boilY;
+        ctx.fillStyle = '#8b7e64';
+        ctx.beginPath();
+        ctx.roundRect(fx, fy, 46, 175, 22);
+        ctx.fill();
+        this._drawHatching(ctx, fx, fy + 40, 46, 130, 0.25, 5, 0.35);
+
+        // Unha
+        ctx.fillStyle = '#cfc5ab';
+        ctx.beginPath();
+        ctx.roundRect(fx + 8, fy + 8, 30, 34, 10);
+        ctx.fill();
+
+        // Terra escura sob a unha se Visitante
+        if (sym.hands) {
+          ctx.fillStyle = '#12100c';
+          ctx.fillRect(fx + 9, fy + 5, 28, 8);
+        }
+      }
+    } else if (zoomTarget === 'ears') {
+      // Close-up macro da orelha de perfil + parasita animado no canal auditivo
+      ctx.fillStyle = '#756a52';
+      ctx.fillRect(50, 15, 380, 240);
+
+      ctx.fillStyle = '#8f8268';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 88, 114, 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#1a1c15';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Canal auditivo escuro
+      ctx.fillStyle = '#090a09';
+      ctx.beginPath();
+      ctx.ellipse(cx - 12, cy + 8, 24, 34, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (sym.ears) {
+        // Inseto quitinoso se movendo a 11 FPS
+        const bugX = cx - 12 + Math.sin(step * 1.4) * 6;
+        const bugY = cy + 8 + Math.cos(step * 1.9) * 8;
+        ctx.fillStyle = '#5e563c';
+        ctx.beginPath();
+        ctx.ellipse(bugX, bugY, 7, 4, 0.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#9c9272';
+        ctx.lineWidth = 1;
+        for (let leg = -1; leg <= 1; leg++) {
+          ctx.beginPath();
+          ctx.moveTo(bugX + leg * 3, bugY - 4);
+          ctx.lineTo(bugX + leg * 5, bugY - 9);
+          ctx.moveTo(bugX + leg * 3, bugY + 4);
+          ctx.lineTo(bugX + leg * 5, bugY + 9);
+          ctx.stroke();
+        }
+      }
+    } else if (zoomTarget === 'armpits') {
+      // Close-up macro da dobra axilar
+      ctx.fillStyle = '#8a7e64';
+      ctx.fillRect(60, 15, 360, 240);
+      this._drawHatching(ctx, 60, 15, 360, 240, 0.45, 6, 0.35);
+
+      ctx.strokeStyle = '#151712';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(140, 30);
+      ctx.quadraticCurveTo(235, 145, 175, 250);
+      ctx.stroke();
+
+      if (!sym.armpits) {
+        // Pelos naturais humanos
+        ctx.strokeStyle = '#141510';
+        ctx.lineWidth = 1.4;
+        for (let h = 0; h < 36; h++) {
+          const hx = 175 + (h % 6) * 11;
+          const hy = 95 + Math.floor(h / 6) * 14;
+          ctx.beginPath();
+          ctx.moveTo(hx, hy);
+          ctx.quadraticCurveTo(hx + 6, hy + 5, hx + 3, hy + 11);
+          ctx.stroke();
+        }
+      } else {
+        // Placas fúngicas esbranquiçadas
+        ctx.fillStyle = '#d4ceb8';
+        for (let m = 0; m < 9; m++) {
+          ctx.beginPath();
+          ctx.arc(185 + (m % 3) * 18, 110 + Math.floor(m / 3) * 20, 7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  _drawEndingTableau(ctx, ox, oy, step) {
+    this._drawRoomBackdrop(ctx, 'Fim da Vigília', ox, oy, step, false, false);
+  }
+
+  _loop(now) {
+    this.rafId = requestAnimationFrame((t) => this._loop(t));
+    if (this.paused || !this.gl) return;
+
+    if (now - this.lastStepTime >= 1000 / STOP_MOTION_FPS) {
+      this.stopMotionStep++;
+      this.lastStepTime = now;
+    }
+
+    this.pointer.x += (this.pointer.targetX - this.pointer.x) * 0.2;
+    this.pointer.y += (this.pointer.targetY - this.pointer.y) * 0.2;
+    this.shakeAmount *= 0.84;
+    this.flashAmount *= 0.80;
+    this.gunFlashAmount *= 0.76;
+
+    this._drawOffscreenScene();
+
+    const gl = this.gl;
+    gl.useProgram(this.program);
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, this.offscreen);
+
+    const sx = (Math.random() - 0.5) * 0.028 * this.shakeAmount;
+    const sy = (Math.random() - 0.5) * 0.028 * this.shakeAmount;
+
+    gl.uniform1f(gl.getUniformLocation(this.program, 'u_time'), now * 0.001);
+    gl.uniform1f(gl.getUniformLocation(this.program, 'u_step'), this.stopMotionStep);
+    gl.uniform1f(gl.getUniformLocation(this.program, 'u_peephole'), this.sceneState.mode === 'peephole' ? 1.0 : 0.0);
+    gl.uniform1f(gl.getUniformLocation(this.program, 'u_aura'), this.sceneState.mode === 'aura' ? 1.0 : 0.0);
+    gl.uniform1f(gl.getUniformLocation(this.program, 'u_flash'), this.flashAmount);
+    gl.uniform1f(gl.getUniformLocation(this.program, 'u_gun_flash'), this.gunFlashAmount);
+    gl.uniform1f(gl.getUniformLocation(this.program, 'u_paranoia'), this.sceneState.paranoia);
+    gl.uniform2f(gl.getUniformLocation(this.program, 'u_shake'), sx, sy);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
 }
