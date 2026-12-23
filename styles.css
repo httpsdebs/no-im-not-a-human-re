@@ -699,3 +699,8 @@ main > .supply:hover:enabled {
     background: none;
   }
 }
+
+canvas {
+  image-rendering: pixelated;
+  touch-action: none;
+}

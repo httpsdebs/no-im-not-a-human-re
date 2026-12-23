@@ -1,3 +1,19 @@
+export const LOW_RES_W = 360
+export const LOW_RES_H = 202
+export const STOP_MOTION_FPS = 11 // ~90.9ms por quadro discreto
+
+// Gerador determinístico por seed para traços faciais, hachuras e tremor
+function mulberry32(seed) {
+  let a = seed >>> 0
+  return function () {
+    a |= 0
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
 const vertex = `#version 300 es
 out vec2 uv;
 void main(){
@@ -11,44 +27,72 @@ in vec2 uv;
 uniform sampler2D picture;
 uniform vec4 scene;
 uniform vec4 lens;
-uniform vec2 exam;
 out vec4 pixel;
-const int grid[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);
+uniform float exam;
+uniform vec2 offset;
+uniform bool portrait;
+vec2 sampleUV(vec2 st){return portrait ? vec2(1.-st.y,st.x) : st;}
+      float bayer4x4(vec2 pos) {
+        int x = int(mod(pos.x, 4.0));
+        int y = int(mod(pos.y, 4.0));
+        int index = y * 4 + x;
+        float m[16] = float[16](
+           0.0,  8.0,  2.0, 10.0,
+          12.0,  4.0, 14.0,  6.0,
+           3.0, 11.0,  1.0,  9.0,
+          15.0,  7.0, 13.0,  5.0
+        );
+        return (m[index] + 0.5) / 16.0;
+      }
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
+
 void main(){
- vec2 p=uv-lens.zw;
+ vec2 p=uv-lens.zw+offset;
  float r=length(p*lens.xy)*2.;
  bool door=scene.y==1.;
- if(exam.x>0.){
-   p*=mix(1.46,1.,smoothstep(0.,1.,exam.x));
-   vec2 pos=p*lens.xy*600.;
-   if(exam.y==1.)p.x+=sin(scene.x*2.1)*.018*(1.-smoothstep(23.,46.,length(vec2(abs(pos.x)-107.,pos.y))))/lens.x;
-   if(exam.y==2.)p+=vec2(sin(scene.x*.37),cos(scene.x*.28))*.022*(1.-smoothstep(17.,48.,length(pos)))/lens.xy;
- }
  if(scene.y==3.)p+=vec2(.004,.012)*sin(scene.x*8.)*step(.62,fract(scene.x*.065))*(1.-smoothstep(.05,.35,length(p)));
  if(scene.y==4.)p.x+=.005*sin(39.*p.y+scene.x)*step(.955,fract(p.y*5.+scene.x*.13));
- vec2 st=lens.zw+p*(door?.71+.27*r*r:.983+.06*dot(p,p));
- float grain=fract(sin(dot(floor(gl_FragCoord.xy),vec2(12.9898,78.233))+scene.x)*43758.54);
- st.x+=step(.998,fract(sin(floor(st.y*180.)+scene.x)*4573.))*.005;
- vec3 col=texture(picture,clamp(st,.0,1.)).rgb;
- if(scene.y==2.){
-   float heat=1.-dot(col,vec3(.3,.6,.1));
-   col=mix(vec3(.06,.07,.065),vec3(.65,.81,.48),smoothstep(.05,.66,heat));
-   col=mix(col,vec3(.97,.66,.29),smoothstep(.68,.91,heat));
+ vec2 st=lens.zw+p*(door?.71+.29*r*r:.99+.055*dot(p,p));
+ vec2 cells=floor(sampleUV(st)*vec2(360.,202.));
+ float noise=hash(vec2(floor(st.y*202.),scene.x));
+ st.x+=step(.991,noise)*.006;
+ float shift=(.0018+.0035*scene.z)*length(p);
+ vec3 col=texture(picture,sampleUV(st)).rgb;
+ col.r=texture(picture,sampleUV(st+vec2(shift,0.))).r;
+ col.b=texture(picture,sampleUV(st-vec2(shift,0.))).b;
+ float grain=(hash(cells+scene.x*17.)-.5)*(.105+scene.z*.08);
+ float lum=clamp(dot(col,vec3(.299,.587,.114))+grain+.025*(noise-.5),0.,1.);
+ float d=floor(lum*7.+bayer4x4(max(cells,vec2(0.))))/7.;
+ vec3 black=vec3(9.,10.,9.)/255.;
+ vec3 graded=mix(black,vec3(122.,132.,80.)/255.,smoothstep(.02,.47,d));
+ graded=mix(graded,vec3(184.,137.,74.)/255.,smoothstep(.46,.64,d));
+ graded=mix(graded,vec3(207.,198.,176.)/255.,smoothstep(.62,.93,d));
+ float blood=smoothstep(.06,.27,col.r-1.55*max(col.g,col.b));
+ if(exam>0.)graded=mix(graded,vec3(143.,36.,36.)/255.,blood);
+ if(scene.y==2.) {
+   graded=mix(vec3(.04,.05,.035),vec3(.62,.75,.45),smoothstep(.07,.56,1.-d));
+   graded=mix(graded,vec3(.95,.64,.28),smoothstep(.58,.9,1.-d));
  }
- if(exam.x>0.)col=mix(col*.10,(col-.38)*1.16+.45,1.-smoothstep(.33,.84,r));
- ivec2 idx=ivec2(gl_FragCoord.xy)%4;
- float d=(float(grid[idx.x+idx.y*4])+.5)/16.;
- col*=1.-.56*dot(p,p);
- col+=(grain-.5)*(.085+scene.z*.1)+.016*sin(gl_FragCoord.y*2.09);
- float luma=dot(col,vec3(.2126,.7152,.0722));
- col+=vec3(floor(luma*14.+d)/14.-luma);
- if(door)col=mix(col,vec3(.067,.075,.08),smoothstep(.925,.964,r));
- pixel=vec4(mix(max(col,vec3(.045)),vec3(1.,.96,.8),scene.w),1.);
+ float scan=.93+.07*sin(st.y*(portrait?360.:202.)*3.14159);
+ float vig=1.-.92*smoothstep(.46,1.32,length(uv*2.-1.));
+ if(door)vig*=1.-smoothstep(.735,.79,r);
+ pixel=vec4(mix(mix(black,graded,scan*vig),vec3(.96,.95,.90),scene.w),1.);
 }`
 export class DitherRenderer {
   init(canvas) {
     this.canvas = canvas
     this.art = document.createElement('canvas')
+    this.art.width = LOW_RES_W
+    this.art.height = LOW_RES_H
+    this.ctx = this.art.getContext('2d', { alpha: false })
+    this.ctx.imageSmoothingEnabled = false
+    this.pointer = { x: 0.5, y: 0.4 }
+    this.stopMotionStep = 0
+    this.paused = false
     this.motion = matchMedia('(prefers-reduced-motion: reduce)')
     this.options = { mode: 'menu' }
     const g = (this.gl = canvas.getContext('webgl2', {
@@ -72,11 +116,16 @@ export class DitherRenderer {
       g.useProgram(program)
       if (!g.getProgramParameter(program, g.LINK_STATUS))
         throw Error(g.getProgramInfoLog(program))
+      this.portrait = g.getUniformLocation(program, 'portrait')
+      this.offset = g.getUniformLocation(program, 'offset')
       this.scene = g.getUniformLocation(program, 'scene')
       this.exam = g.getUniformLocation(program, 'exam')
       this.lens = g.getUniformLocation(program, 'lens')
       g.bindTexture(g.TEXTURE_2D, g.createTexture())
-      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR)
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST)
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.NEAREST)
+      for (const axis of [g.TEXTURE_WRAP_S, g.TEXTURE_WRAP_T])
+        g.texParameteri(g.TEXTURE_2D, axis, g.CLAMP_TO_EDGE)
     }
     this.observer = new ResizeObserver(() => this.paint())
     this.observer.observe(canvas)
@@ -87,16 +136,35 @@ export class DitherRenderer {
   }
   renderPortrait(person, options = {}) {
     if (
-      options.mode === 'inspect' &&
-      (this.options.mode !== 'inspect' ||
-        options.zoomTarget !== this.options.zoomTarget)
-    )
-      this.started = performance.now()
+      options.mode !== this.options.mode ||
+      options.zoomTarget !== this.options.zoomTarget
+    ) {
+      this.pointer = {
+        x: options.mode === 'menu' ? 0.67 : 0.5,
+        y:
+          this.canvas.clientHeight > this.canvas.clientWidth * 1.24
+            ? 0.275
+            : 0.4,
+      }
+    }
     this.person = person
     this.options = options
     this.paint()
   }
+  point(x, y) {
+    this.pointer = {
+      x: Math.max(0, Math.min(1, x)),
+      y: Math.max(0, Math.min(1, y)),
+    }
+    if (this.motion.matches && !this.paused) this.paint()
+  }
+  triggerKnockShake(shot = false) {
+    if (this.motion.matches) return
+    this.shakeStart = this.stopMotionStep
+    this.shot = shot
+  }
   paint() {
+    if (this.paused) return
     const c = this.canvas,
       g = this.gl
     const ratio = Math.min(
@@ -110,10 +178,21 @@ export class DitherRenderer {
       c.width = w
       c.height = h
     }
-    this.art.width = w
-    this.art.height = h
-    const b = this.art.getContext('2d'),
+    // O eixo longo do mesmo buffer acompanha a orientação da tela.
+    const portrait = h > w
+    const W = portrait ? LOW_RES_H : LOW_RES_W,
+      H = portrait ? LOW_RES_W : LOW_RES_H
+    const b = this.ctx,
       scale = Math.min(w, h) / 600
+    b.setTransform(1, 0, 0, 1, 0, 0)
+    b.fillStyle = '#090a09'
+    b.fillRect(0, 0, LOW_RES_W, LOW_RES_H)
+    if (portrait) {
+      b.translate(LOW_RES_W, 0)
+      b.rotate(Math.PI / 2)
+    }
+    b.save()
+    b.scale(W / w, H / h)
     const cx = c.clientWidth > 760 && this.options.mode === 'menu' ? 0.67 : 0.5
     const cy =
       this.options.mode === 'aura'
@@ -126,7 +205,63 @@ export class DitherRenderer {
     b.translate(w * cx, h * cy)
     b.scale(scale, scale)
     b.translate(-300, -300)
-    illustrate(b, this.person, this.options, w / scale, h / scale, cx, cy)
+    const frozen = this.motion.matches || this.options.mode === 'aura'
+    const step = frozen ? 0 : this.stopMotionStep
+    const { x, y } = this.pointer
+    const dx = frozen ? 0 : (x - 0.5) * 40,
+      dy = frozen ? 0 : (y - 0.5) * 24
+    const motion = { step, dx, dy, x, y, frozen }
+    b.translate(dx * 0.3, dy * 0.3)
+    illustrate(
+      b,
+      this.person,
+      this.options,
+      w / scale,
+      h / scale,
+      cx,
+      cy,
+      motion
+    )
+    b.restore()
+    const mode = this.options.mode
+    if (mode === 'peephole') {
+      b.beginPath()
+      b.arc(W * cx + dx * 0.15, H * cy + dy * 0.15, 76, 0, Math.PI * 2)
+      b.lineWidth = 3
+      b.strokeStyle = '#9a7a46a8'
+      b.stroke()
+    }
+    if (!['aura', 'door'].includes(mode)) {
+      const rng = mulberry32(137 + (step % 5))
+      for (let j = 0; j < 1350; j++) {
+        b.fillStyle = j % 5 ? '#090a0929' : '#dfd7c223'
+        b.fillRect(rng() * W, rng() * H, rng() * 2 + 0.3, 0.8)
+      }
+      const lightX = x * W + ((step % 3) - 1),
+        lightY = y * H
+      const beam = b.createRadialGradient(
+        lightX,
+        lightY,
+        10,
+        lightX,
+        lightY,
+        mode === 'inspect' ? 112 : 167
+      )
+      beam.addColorStop(0, step % 7 === 2 ? '#ebe2c84d' : '#ebe2c836')
+      beam.addColorStop(0.53, '#827d5c0c')
+      beam.addColorStop(0.69, '#0a0b092d')
+      beam.addColorStop(1, '#050605a9')
+      b.fillStyle = beam
+      b.fillRect(0, 0, W, H)
+    }
+    const age = this.stopMotionStep - this.shakeStart
+    const impact = this.motion.matches
+      ? 0
+      : (this.shot
+          ? [1, -0.65, 0.29]
+          : [0.62, -0.32, 0.65, -0.25, 0, 0, 0.85, -0.41, 0.18])[age] || 0
+    this.kick = impact
+    if (g) g.uniform1i(this.portrait, portrait ? 1 : 0)
     if (g) {
       g.viewport(0, 0, w, h)
       g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, this.art)
@@ -138,11 +273,21 @@ export class DitherRenderer {
       fallback.fillRect(0, 0, w, h)
       if (this.options.mode === 'peephole') {
         fallback.beginPath()
-        fallback.arc(w * cx, h * cy, 0.47 * Math.min(w, h), 0, 2 * Math.PI)
+        fallback.arc(w * cx, h * cy, 0.39 * Math.min(w, h), 0, 2 * Math.PI)
         fallback.clip()
       }
       if (this.options.mode === 'aura') fallback.filter = 'invert(1) sepia(.45)'
-      fallback.drawImage(this.art, 0, 0)
+      fallback.imageSmoothingEnabled = false
+      fallback.translate(impact * 6, impact * 3)
+      if (portrait) {
+        fallback.translate(0, h)
+        fallback.rotate(-Math.PI / 2)
+      }
+      fallback.drawImage(this.art, 0, 0, portrait ? h : w, portrait ? w : h)
+      if (!this.motion.matches && performance.now() < this.flash) {
+        fallback.fillStyle = '#fff4dfaa'
+        fallback.fillRect(0, 0, portrait ? h : w, portrait ? w : h)
+      }
       fallback.restore()
     }
     this.draw()
@@ -154,7 +299,7 @@ export class DitherRenderer {
       o = this.options
     g.uniform4f(
       this.scene,
-      this.motion.matches ? 0 : Math.floor(t / 80),
+      this.motion.matches ? 0 : this.stopMotionStep,
       o.mode === 'peephole'
         ? 1
         : o.mode === 'aura'
@@ -167,43 +312,39 @@ export class DitherRenderer {
       o.paranoia || 0,
       this.motion.matches ? 0 : Math.max(0, ((this.flash || 0) - t) / 330)
     )
-    const z = Number(o.zoomTarget),
-      active = this.person?.signals?.[z] && !this.motion.matches
-    const duration = this.motion.matches
-      ? 1
-      : Math.max(0.001, Math.min(1, (t - (this.started || 0)) / 480))
-    g.uniform2f(
-      this.exam,
-      o.mode === 'inspect' ? duration : 0,
-      active && z === 1 && !this.person.variant?.[z]
-        ? 1
-        : active && z === 4
-        ? 2
-        : 0
-    )
+    g.uniform1f(this.exam, o.mode === 'inspect' ? 1 : 0)
+    g.uniform2f(this.offset, this.kick * 0.012, this.kick * -0.008)
     g.drawArrays(g.TRIANGLES, 0, 3)
   }
   triggerAuraFlash() {
     this.flash = performance.now() + 330
-    this.draw()
+    this.paint()
   }
   pause() {
+    this.paused = true
     cancelAnimationFrame(this.frame)
   }
   resume() {
     this.pause()
-    const loop = (t) => {
-      if (!this.last || t - this.last > 65) {
-        this.draw()
-        this.last = t
+    this.paused = false
+    this.last = performance.now()
+    this.paint()
+    const interval = 1000 / STOP_MOTION_FPS
+    const loop = (now) => {
+      if (this.paused || this.motion.matches) return
+      const ticks = Math.floor((now - this.last + 0.00001) / interval)
+      if (ticks > 0) {
+        this.last += ticks * interval
+        this.stopMotionStep += ticks
+        this.paint()
       }
-      if (!this.motion.matches && this.gl)
-        this.frame = requestAnimationFrame(loop)
+      this.frame = requestAnimationFrame(loop)
     }
     this.frame = requestAnimationFrame(loop)
   }
 }
-function illustrate(b, p, o, width, height, cx, cy) {
+function illustrate(b, p, o, width, height, cx, cy, motion) {
+  const { step, dx, dy, frozen } = motion
   const ink = '#17191a',
     dark = '#292526',
     light = '#ffda94',
@@ -248,7 +389,10 @@ function illustrate(b, p, o, width, height, cx, cy) {
     'inspect',
     'aura',
   ].includes(o.mode)
-  if (interior || (o.mode === 'ending' && o.end !== 0)) {
+  if (
+    (interior && o.mode !== 'inspect' && o.mode !== 'aura') ||
+    (o.mode === 'ending' && o.end !== 0)
+  ) {
     b.save()
     b.translate(0, offset)
     drawRoom({
@@ -261,12 +405,13 @@ function illustrate(b, p, o, width, height, cx, cy) {
       right,
       top: top - offset,
       bottom: bottom - offset,
+      motion,
       o,
       p,
     })
     b.restore()
     if (!p || !['house', 'inspect', 'aura'].includes(o.mode)) return
-  } else {
+  } else if (!interior) {
     const sky = b.createLinearGradient(0, 0, 0, 480)
     sky.addColorStop(0, night ? '#15191b' : '#632927')
     sky.addColorStop(1, night ? '#868076' : '#f08942')
@@ -347,10 +492,11 @@ function illustrate(b, p, o, width, height, cx, cy) {
     rect('#151b1dbb', left, top, width, height)
   }
   b.save()
+  b.translate(dx * 0.4, dy * 0.4)
   if (interior && o.mode !== 'inspect') b.translate(0, offset)
   if (o.mode === 'house') {
-    b.translate(225, 316)
-    b.scale(0.63, 0.63)
+    b.translate(300, 316)
+    b.scale(0.94, 0.94)
     b.translate(-300, -300)
   }
   const k = Number(p.face) || 0,
@@ -381,11 +527,18 @@ function illustrate(b, p, o, width, height, cx, cy) {
       attrs.face
     ] || 86 + ((k >> 6) % 23)
   if (o.mode === 'inspect' && z < 5) {
+    rect('#090a09', left - 30, top - 30, width + 60, height + 60)
+    // As pranchas já são ampliações macro. Corte direto, sem transição.
+    const zoom = [2.45, 2.35, 2.1, 2.1, 2.5][z] / 2.3
+    b.translate(300, 300)
+    b.scale(zoom, zoom)
+    b.translate(-300, -300)
     physical({
       b,
       rect,
       oval,
       path,
+      motion,
       skin,
       hair,
       odd,
@@ -410,6 +563,13 @@ function illustrate(b, p, o, width, height, cx, cy) {
     b.translate(0, -57)
     b.scale(1, 1.16)
   }
+  const brush = mulberry32(k + 101)
+  const boil = mulberry32(k + (step % 7) * 199)
+  const breath = frozen ? 0 : Math.round(Math.sin(step * 0.32 + k) * 3) * 2.4
+  const jaw = frozen ? 0 : [0, 1, 2, -1, 0, 0, 0, 3, 1][step % 9]
+  b.save()
+  b.translate(0, breath)
+  b.rotate(breath * 0.001)
   path(coat, [
     35,
     700,
@@ -452,6 +612,25 @@ function illustrate(b, p, o, width, height, cx, cy) {
       for (const x of [135, 438]) rect('#2a17185a', x + i * 8, 487, 3, 128)
     for (let i = 0; i < 6; i++) rect('#291c1b70', 90, 506 + i * 18, 420, 7)
   }
+  for (let n = 0; n < 144; n++) {
+    const side = n % 2 ? 1 : -1
+    const x = 300 + side * (110 + brush() * 105),
+      y = 500 + brush() * 132
+    path(
+      n % 4 < 2 ? '#10110ec2' : '#cfbe893b',
+      [x, y, x - side * 23, y - 25, x - side * 52, y - 33 - brush() * 42],
+      0.6 + brush() * 4
+    )
+  }
+  b.restore()
+  if (!frozen) {
+    b.translate(
+      300 + Math.cos(step * 0.35 + k) * 4 + boil() * 2,
+      287 + breath * 0.4
+    )
+    b.rotate(Math.sin(step * 0.18 + k) * 0.029)
+    b.translate(-300, -287)
+  }
   if (attrs.hair?.includes('bun')) oval(hair, 320, 98, 59, 50)
   if (attrs.hair === 'long' || attrs.hair === 'bob')
     rect(hair, 300 - a - 16, 210, a * 2 + 32, attrs.hair === 'bob' ? 155 : 240)
@@ -492,23 +671,164 @@ function illustrate(b, p, o, width, height, cx, cy) {
     307,
     264,
   ])
-  for (const side of [-1, 1]) {
-    let x = 300 + side * a * 0.45,
-      y = 264 + (k % 9)
-    oval('#56392f', x, y - 4, 34, 19, side * 0.12)
-    oval('#dfc598', x, y, 21, 6 + (k % 5))
-    oval(ink, x + ((k >> 7) % 9) - 4, y, 7, 8)
-    oval(light, x + 3, y - 2, 2, 2)
-    path(
-      hair,
-      [x - 29, y - 21 - side * (k % 14), x + 29, y - 21 + side * (k % 14)],
-      8
+  // A luz rasante deixa uma das faces em sombra.
+  path('#171a13a8', [
+    298,
+    179,
+    300 + a * 0.85,
+    199,
+    300 + a * 0.93,
+    285,
+    345,
+    322,
+    356,
+    367,
+    318,
+    405,
+    288,
+    396,
+    311,
+    352,
+    304,
+    317,
+    320,
+    294,
+  ])
+  path('#f2deb285', [
+    300 - a * 0.79,
+    289,
+    260,
+    306,
+    285,
+    292,
+    267,
+    322,
+    243,
+    329,
+  ])
+  path('#1714108a', [300 - a * 0.76, 323, 254, 339, 277, 375, 244, 357])
+  path('#f8e1b28c', [282, 383, 311, 381, 322, 395, 290, 399])
+  for (let n = 0; n < 660; n++) {
+    const y = 186 + brush() * 204,
+      span = a * Math.sqrt(Math.max(0, 1 - ((y - 262) / 149) ** 2)) * 0.94
+    const x = 300 + (brush() * 2 - 1) * span
+    const shade = x > 300 || y < 245 || n % 4
+    rect(
+      shade ? '#130e0b4b' : '#fae5b574',
+      x,
+      y,
+      1 + brush() * 3,
+      1 + brush() * 3
     )
-    path('#5a372d', [x - 19, y + 14, x + 14, y + 17, x + 25, y + 9], 2)
   }
-  path('#63382c', [296, 272, 281, 320, 305, 327, 323, 318], 4)
-  path('#392222', [263, 359, 292, 351 + (k % 11), 337, 360, 298, 367])
-  path('#724737', [279, 377, 317, 378], 3)
+  for (const side of [-1, 1]) {
+    const x = 300 + side * a * 0.45,
+      y = 260 + (k % 9) + side * (2 + (k % 4))
+    const shut = !frozen && (step + k + (side === 1 ? 1 : 0)) % 37 < 2
+    const pupil =
+      x +
+      (frozen
+        ? 0
+        : (motion.x - 0.5) * 13 + (p.signals?.[1] ? (step % 2 ? 5 : -5) : 0))
+    oval('#171612cc', x, y, 40, 32, side * 0.16)
+    path('#211c17', [
+      x - 38,
+      y - 8,
+      x - 23,
+      y - 34,
+      x + 33,
+      y - 28,
+      x + 40,
+      y - 4,
+      x + 19,
+      y + 25,
+      x - 8,
+      y + 22,
+    ])
+    for (let j = 0; j < 35; j++) {
+      const xx = x + brush() * 55 - 27,
+        yy = y + 14 + brush() * 32
+      path(
+        j % 5 ? '#130e0a69' : '#c5aa7566',
+        [xx, yy, xx + side * (5 + boil() * 4), yy + brush() * 16],
+        1 + brush()
+      )
+    }
+    if (!shut) {
+      oval(
+        p.signals?.[1] ? '#b6745e' : '#e4daba',
+        x,
+        y,
+        22,
+        8 + (k % 4),
+        side * 0.09
+      )
+      oval('#675432', pupil, y, 11, 11)
+      oval('#090a09', pupil, y, 7, 10)
+      oval('#fff5d3', pupil - 3, y - 3, 2.7, 2.7)
+    }
+    path(
+      '#201a12',
+      [
+        x - 27,
+        y + 1,
+        x - 14,
+        y - (shut ? 1 : 9),
+        x + 7,
+        y - (shut ? 0 : 10),
+        x + 26,
+        y - 2,
+      ],
+      4
+    )
+    path(
+      '#35271d',
+      [x - 30, y - 20, x - 14, y - 28 + side * 7, x + 25, y - 26 - side * 6],
+      10
+    )
+    path('#6c4831', [x - 21, y + 14, x - 4, y + 21, x + 25, y + 14], 4)
+    for (let j = 0; j < 18; j++) {
+      const xx = x + side * (24 + brush() * 12),
+        yy = y + brush() * 9
+      path('#2519137a', [xx, yy, xx + side * 11, yy + 8 + brush() * 12], 1)
+    }
+  }
+  path('#efd2a695', [291, 265, 282, 314, 298, 323, 308, 312])
+  path('#311b13', [302, 267, 319, 314, 304, 329, 279, 319, 293, 318, 308, 311])
+  oval('#1a1511', 289, 317, 6, 3)
+  path('#573424', [272, 323, 258, 337, 252, 357], 3)
+  path('#573424', [319, 321, 340, 335, 346, 358], 4)
+  const grin = p.is_alpha || p.signals?.[0]
+  const gape = (grin ? 13 : 3) + jaw
+  path('#241413', [
+    249,
+    349,
+    277,
+    352,
+    299,
+    350,
+    324,
+    351,
+    348,
+    344,
+    328,
+    355 + gape,
+    292,
+    358 + gape,
+    267,
+    353 + gape,
+  ])
+  if (grin)
+    for (let j = 0; j < 10; j++) {
+      rect(
+        '#e7d9b7',
+        263 + j * 7,
+        353 - Math.abs(j - 5) * 0.55,
+        6,
+        6 + brush() * 3
+      )
+    }
+  path('#67372b', [271, 360 + gape, 295, 364 + gape, 325, 357 + gape], 3)
   if (attrs.beard) {
     path(hair, [
       300 - a * 0.83,
@@ -546,6 +866,26 @@ function illustrate(b, p, o, width, height, cx, cy) {
         14,
         27 + rand() * (k & 1024 ? 61 : 29),
         k & 2048 ? 0.44 : -0.28
+      )
+    }
+  }
+  if (attrs.hair !== 'bald') {
+    for (let j = 0; j < 104; j++) {
+      const x = (brush() - 0.5) * a * 1.87,
+        y = 143 + brush() * 29 + x * x * 0.003
+      if (attrs.hair === 'receding' && Math.abs(x) < a * 0.69) continue
+      const bend = (boil() - 0.5) * 5
+      path(
+        j % 4 ? '#140f0e99' : '#b79f6f66',
+        [
+          300 + x,
+          y - 23,
+          288 + x + bend,
+          y + 13,
+          296 + x + bend,
+          y + 41 + brush() * 28,
+        ],
+        1 + brush() * 2
       )
     }
   }
@@ -672,6 +1012,7 @@ function blackCat(oval, path, x, y) {
 
 // Fixed vanishing point with a wider field of view on landscape screens.
 function drawRoom({
+  motion,
   b,
   rect,
   path,
@@ -786,7 +1127,7 @@ function drawRoom({
     rect(coal, 338, 95, 10, 201)
     for (let n = 0; n < 4; n++) {
       b.save()
-      b.translate(204, 102 + n * 49)
+      b.translate(204 + motion.dx * 0.7, 102 + n * 49 + motion.dy * 0.7)
       b.rotate(n % 2 ? 0.08 : -0.09)
       board(0, 0, 278, 38, wood)
       b.restore()
@@ -839,7 +1180,7 @@ function drawRoom({
   if (corridor || (o.mode === 'ending' && o.end === 3)) {
     const close = o.mode === 'door'
     b.save()
-    b.translate(300, 247)
+    b.translate(300 + motion.dx * 0.7, 247 + motion.dy * 0.7)
     b.scale(close ? 1.83 : 1, close ? 1.83 : 1)
     b.translate(-300, -247)
     rect(coal, 193, 67, 214, 333)
@@ -1013,6 +1354,7 @@ function drawRoom({
       )
     rect('#252d25', 100, 310, 326, 39)
     label('BOLETIM  /  0' + (o.day || 1), 157, 337, 23, '#c9d6b6')
+    rect('#dfd7c288', 100, 150 + ((motion.step * 19) % 215), 326, 4)
     for (let y = 146; y < 376; y += 4) rect('#18201877', 100, y, 326, 1.25)
     b.restore()
     for (const y of [175, 240]) {
@@ -1146,6 +1488,7 @@ function drawRoom({
 // Anatomical plates share the resident's palette. Light and movement are applied
 // in the fragment shader, so the underlying evidence is stable between frames.
 function physical({
+  motion,
   b,
   rect,
   oval,
@@ -1161,6 +1504,8 @@ function physical({
   width,
   height,
 }) {
+  const { step, frozen } = motion
+  const jaw = frozen ? 0 : [0, 3, 4, 0, -2, 1, 0, 0, 2][step % 9]
   const shade = '#733d30',
     bone = '#dbc196',
     ink = '#24191a',
@@ -1186,7 +1531,7 @@ function physical({
       b.translate(x, 300)
       if (!odd) b.rotate((rand() - 0.5) * 0.25)
       for (const row of [-1, 1]) {
-        const y = row === 1 ? 24 - dy * 0.5 : -51 + dy
+        const y = row === 1 ? 24 + jaw - dy * 0.5 : -51 + dy
         const h = row === 1 ? 33 - dy * 0.4 : 55 - dy * 0.6
         b.fillStyle = odd && !alt ? '#fffefa' : bone
         b.beginPath()
@@ -1228,9 +1573,19 @@ function physical({
             2
           )
         }
+      b.save()
+      b.translate(
+        frozen
+          ? 0
+          : motion.dx * 0.62 + (odd && !alt ? (step % 2 ? 10 : -10) : 0),
+        motion.dy * 0.5
+      )
       oval('#615e3c', x, 300, 34, 36)
       oval(ink, x, 300, 20, 24)
       oval('#fffbd5', x - 12, 288, 7, 7)
+      b.restore()
+      if (!frozen && (step + (x === 193 ? 1 : 0)) % 41 === 39)
+        oval(shade, x, 300, 84, 40)
       path(hair, [x - 92, 249, x - 55, 220, x + 28, 216, x + 88, 238], 15)
       if (!odd && alt)
         path('#ffe6bb', [x - 46, 327, x - 20, 334, x + 23, 334, x + 56, 325], 4)
@@ -1334,6 +1689,12 @@ function physical({
     oval(skin, 243, 337, 27, 42, -0.3)
     if (odd) {
       if (alt) path('#301f1a', [291, 322, 314, 321, 292, 412])
+      b.save()
+      if (!frozen)
+        b.translate(
+          Math.round(Math.sin(step * 0.58) * 10),
+          Math.round(Math.cos(step * 0.37) * 12)
+        )
       for (const dir of [-1, 1])
         for (let i = -1; i <= 1; i++)
           path(
@@ -1351,9 +1712,22 @@ function physical({
       oval('#92542c', 300, 300, 11, 19)
       oval('#221711', 300, 282, 8, 7)
       rect(ink, 299, 285, 2, 31)
+      b.restore()
     } else if (!alt)
       for (let i = 0; i < 25; i++)
         oval('#bd8240', 311 + rand() * 29, 336 + rand() * 28, rand() * 6, 4)
+  }
+  const scratch = mulberry32(102 + z)
+  for (let i = 0; i < 1450; i++) {
+    const x = scratch() * 580,
+      y = scratch() * 580
+    rect(
+      i % 4 ? '#23181143' : '#efdbb354',
+      x,
+      y,
+      scratch() * 4 + 0.7,
+      scratch() * 5 + 0.5
+    )
   }
   const beam = b.createRadialGradient(300, 300, 100, 300, 300, 286)
   beam.addColorStop(0, '#ffe9ae0c')

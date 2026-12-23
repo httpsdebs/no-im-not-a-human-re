@@ -145,6 +145,7 @@ export class AudioEngine {
       static: [0, 0.72, 0.16, [0]],
       flash: [0, 0.21, 0.34, [0]],
       pulse: [73, 0.22, 0.45, [0, 0.22]],
+      snap: [330, 0.055, 0.32, [0, 0.065]],
       click: [790, 0.045, 0.18, [0]],
     }[name] || [250, 0.09, 0.27, [0]]
     for (const offset of times) {
@@ -217,6 +218,12 @@ export class AudioEngine {
       'https://www.youtube-nocookie.com'
     )
   }
+  resolveTrack() {
+    const ids = groups[this.scene] || []
+    const nightIndex = Math.min(3, Math.max(0, Math.floor((this.day - 1) / 2)))
+    const order = this.scene === 'night' ? [ids[nightIndex], ...ids] : ids
+    return order.map((id) => this.files[id]).find(Boolean)
+  }
   sync() {
     const video = this.videos.get(this.scene),
       host = document.getElementById('video')
@@ -242,10 +249,7 @@ export class AudioEngine {
       }
     }
     if (!this.ctx) return
-    const ids = groups[this.scene] || []
-    const nightIndex = Math.min(3, Math.max(0, Math.floor((this.day - 1) / 2)))
-    const order = this.scene === 'night' ? [ids[nightIndex], ...ids] : ids
-    const file = video ? null : order.map((id) => this.files[id]).find(Boolean)
+    const file = video ? null : this.resolveTrack()
     this.bed.gain.setTargetAtTime(
       video ? 0 : this.song && this.file === file && !this.song.paused ? 0 : 1,
       this.ctx.currentTime,
@@ -265,7 +269,10 @@ export class AudioEngine {
     this.file = file
     if (file) {
       if (!file.src) this.url = URL.createObjectURL(file)
-      const song = (this.song = new Audio(file.src || this.url))
+      const song = (this.song = new Audio())
+      song.preload = 'auto'
+      song.crossOrigin = 'anonymous'
+      song.src = file.src || this.url
       song.onerror = () => {
         if (this.song !== song) return
         for (const [id, source] of Object.entries(this.files)) {

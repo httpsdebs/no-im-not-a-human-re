@@ -80,6 +80,21 @@ function unlockAudio() {
 }
 game.loadSave()
 view.init($('screen'))
+function aim(event) {
+  if (
+    event.isPrimary === false ||
+    event.target.closest('button,dialog,summary,input,select') ||
+    document.querySelector('dialog[open]')
+  )
+    return
+  const bounds = $('screen').getBoundingClientRect()
+  view.point(
+    (event.clientX - bounds.left) / Math.max(1, bounds.width),
+    (event.clientY - bounds.top) / Math.max(1, bounds.height)
+  )
+}
+for (const type of ['pointerdown', 'pointermove'])
+  document.addEventListener(type, aim, { passive: true })
 audio.setVolume(0.6)
 function animate(el, name) {
   el.classList.remove('reveal', 'flip', 'stamp')
@@ -371,15 +386,7 @@ function render(action = '') {
   typeDialogue()
   document.body.classList.toggle('speaking', !!p && mode !== 'door')
   if (!reduced.matches && (mode === 'door' || action === 'kill')) {
-    $('frame').animate(
-      [0, -6, 4, -4, 2, 0].map((x) => ({
-        transform: 'translate(' + x + 'px,' + Math.abs(x) + 'px)',
-      })),
-      {
-        duration: action === 'kill' ? 310 : 185,
-        iterations: action === 'kill' ? 1 : 2,
-      }
-    )
+    view.triggerKnockShake(action === 'kill')
   }
   const paranoia = menu ? 0 : Math.min(1, (s.day - 1 + s.errors) / 7)
   view.renderPortrait(mode === 'door' ? null : p || null, {
@@ -426,13 +433,10 @@ function render(action = '') {
     audio.playSfx('knock')
   }
   if (action === 'test') {
-    animate($('frame'), i === 5 ? 'flip' : 'reveal')
-    if (i !== 5 && !reduced.matches)
-      $('screen').animate(
-        [{ transform: 'scale(.77)' }, { transform: 'scale(1)' }],
-        { duration: 470, easing: 'ease-out' }
-      )
+    $('frame').classList.remove('reveal', 'flip')
+    if (i !== 5) audio.playSfx('snap')
     if (i === 5) {
+      animate($('frame'), 'flip')
       view.triggerAuraFlash()
       audio.playSfx('flash')
     }

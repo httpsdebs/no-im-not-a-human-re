@@ -4,6 +4,10 @@
 
 De dia, o asfalto derrete. À noite, os Visitantes saem do solo imitando os sobreviventes. Mantenha a casa segura até a manhã do oitavo dia.
 
+## Lanterna e movimento
+
+Mova o mouse ou deslize o dedo sobre a cena para iluminar o ambiente e acompanhar as pupilas. Cada exame corta diretamente para a região escolhida. A câmera compõe uma imagem de 360 × 202 pixels e atualiza os movimentos em 11 quadros por segundo. Em telas verticais, o eixo longo da textura acompanha o aparelho. Ative a redução de movimento do sistema para congelar as poses e eliminar os tremores.
+
 ## Como jogar
 
 Abra [Vigília Solar](https://httpsdebs.github.io/no-im-not-a-human-re/) em um navegador com WebGL2. Para jogar no computador, execute `python3 -m http.server 8000 --bind 127.0.0.1` na raiz do projeto e abra [a página local](http://127.0.0.1:8000/).
@@ -33,6 +37,7 @@ node tests/engine.mjs
 node tests/interface.mjs 1280 800
 node tests/interface.mjs 375 812
 node tests/audio.mjs
+node tests/motion.mjs
 ```
 
 Com as 33 faixas instaladas, execute também `node tests/audio.mjs --local`.
